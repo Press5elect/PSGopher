@@ -122,6 +122,8 @@ void TitleSettings::load()
 			downsample = std::clamp(atoi(value), 0, 3);
 		else if (!strcmp(key, "vi_timing"))
 			viTiming = !strcmp(value, "compatible") ? 1 : 0;
+		else if (!strcmp(key, "idle_thread"))
+			idleThread = !strcmp(value, "skip") ? 1 : 0;
 		else if (!strcmp(key, "cpu_timing"))
 			cpuTiming = !strcmp(value, "fast") ? 1 : 0;
 		else if (!strcmp(key, "rdp_timing"))
@@ -287,8 +289,12 @@ bool TitleSettings::save() const
 		         "cpu_timing = %s\n"
 		         "# vi_timing: accurate (a picture's field lasts what the video registers give it) or compatible (a field\n"
 		         "# shorter than any television's lasts 1/60 s, as in Mupen64Plus: romhacks made on it set such fields)\n"
-		         "vi_timing = %s\n",
-		         overclockSpeed, ddIpl.c_str(), rdpTiming ? "instant" : "accurate", cpuTiming ? "fast" : "accurate", viTiming ? "compatible" : "accurate");
+		         "vi_timing = %s\n"
+		         "# idle_thread: run (an idle thread that only gives the CPU back to libultra, in a loop, is run as it is) or\n"
+		         "# skip (while no other thread can run, the time goes straight to the next event, as for an idle loop)\n"
+		         "idle_thread = %s\n",
+		         overclockSpeed, ddIpl.c_str(), rdpTiming ? "instant" : "accurate", cpuTiming ? "fast" : "accurate", viTiming ? "compatible" : "accurate",
+		         idleThread ? "skip" : "run");
 	}
 	{
 		static const char *const kSharpeningWords[] = { "off", "low", "medium", "high" };
@@ -350,6 +356,7 @@ const Field kFields[] = {
 	{ "downsample", [](const TitleSettings &t) -> int64_t { return t.downsample; }, [](TitleSettings &t, int64_t v) { t.downsample = (int)std::clamp<int64_t>(v, 0, 3); } },
 	{ "vi_timing", [](const TitleSettings &t) -> int64_t { return t.viTiming; }, [](TitleSettings &t, int64_t v) { t.viTiming = v ? 1 : 0; } },
 	{ "cpu_timing", [](const TitleSettings &t) -> int64_t { return t.cpuTiming; }, [](TitleSettings &t, int64_t v) { t.cpuTiming = v ? 1 : 0; } },
+	{ "idle_thread", [](const TitleSettings &t) -> int64_t { return t.idleThread; }, [](TitleSettings &t, int64_t v) { t.idleThread = v ? 1 : 0; } },
 	{ "rdp_timing", [](const TitleSettings &t) -> int64_t { return t.rdpTiming; }, [](TitleSettings &t, int64_t v) { t.rdpTiming = v ? 1 : 0; } },
 	{ "overclock_speed", [](const TitleSettings &t) -> int64_t { return t.overclockSpeed; },
 	  [](TitleSettings &t, int64_t v) { t.overclockSpeed = (int)std::clamp<int64_t>(v, 0, 6); } },
@@ -448,6 +455,8 @@ void TitleSettings::applyHdr() const
 	setenv("PSGOPHER_CPU_TIMING", cpuTiming ? "fast" : "accurate", 1);
 	/* the VI's field length: read when the game's VI starts (vi.rs) */
 	setenv("PSGOPHER_VI_TIMING", viTiming ? "compatible" : "accurate", 1);
+	/* an idle thread's yield loop: read when the game's CPU starts (cpu.rs) */
+	setenv("PSGOPHER_IDLE_YIELD", idleThread ? "skip" : "run", 1);
 	setenv("PSGOPHER_DEINTERLACE", deinterlace == 1 ? "blend" : "bob", 1);
 	say("rdp: compute waves %d wide, 8/16-bit arithmetic %s%s", wave32 ? 32 : 64, smallTypes ? "on" : "off (parallel-rdp's choice on RADV)",
 	    gpuTiming ? ", GPU timing on" : "");

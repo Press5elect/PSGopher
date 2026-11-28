@@ -2,6 +2,17 @@
 
 Every change, the newest version first. Games are named by cartridge ID only.
 
+## Unreleased
+
+- Added: **Idle Thread** (BENCH > Emulation, and per game): Run (as before) or Skip. A cartridge whose
+  idle thread only calls libultra's `osYieldThread` in a loop (`NQ2E`'s at `0x80000520`) is not an idle
+  loop Gopher64 skips, so every turn is a full thread switch: at 468.75 MHz about 17,800 a frame, 3.9
+  million instructions a frame where 0.7 million do the game's work, more than the console's CPU can
+  run in 16.7 ms, so the game stuttered at the highest clocks. Skip sends the time to the next event
+  when that loop's run queue is empty, as Gopher64 does for an ordinary idle loop. In the lockstep
+  harness `NQ2E` ran 5.6 times faster at 468.75 MHz (2.3 times at 93.75 MHz) with the same frames and
+  the same sound, buffer for buffer; with Run the core still matches the original exactly.
+
 ## v0.0.2 (2026-11-28)
 
 - Added: **RDP Timing** (BENCH > Emulation, and per game): Accurate (Gopher64's model of the RDP's

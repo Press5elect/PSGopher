@@ -4095,7 +4095,7 @@ index 1fe4cbb..b8a2b7c 100644
      device.cpu.cop1.instrs = [
          device::cop1::mfc1,           // 0
 diff --git a/src/device/cpu.rs b/src/device/cpu.rs
-index 07aedb0..e1b4762 100644
+index 07aedb0..e39227f 100644
 --- a/src/device/cpu.rs
 +++ b/src/device/cpu.rs
 @@ -41,23 +41,40 @@ pub struct Cpu {
@@ -4140,7 +4140,7 @@ index 07aedb0..e1b4762 100644
      device.cpu.instrs = [
          device::cop0::reserved,           // SPECIAL
          device::cop0::reserved,           // REGIMM
-@@ -227,14 +244,32 @@ pub fn map_instructions(device: &mut device::Device) {
+@@ -227,14 +244,38 @@ pub fn map_instructions(device: &mut device::Device) {
  }
  
  pub fn init(device: &mut device::Device) {
@@ -4159,6 +4159,12 @@ index 07aedb0..e1b4762 100644
 +        std::env::var("PSGOPHER_CPU_TIMING").is_ok_and(|v| v == "fast"),
 +        std::sync::atomic::Ordering::Relaxed,
 +    );
++    // PSGopher: Idle Thread (PSGOPHER_IDLE_YIELD): skip an idle thread's osYieldThread loop (cpu_instructions.rs)
++    #[cfg(psgopher)]
++    device::cpu_instructions::IDLE_YIELD_SKIP.store(
++        std::env::var("PSGOPHER_IDLE_YIELD").is_ok_and(|v| v == "skip"),
++        std::sync::atomic::Ordering::Relaxed,
++    );
      device.cpu.clock_rate = if !device.cpu.overclock {
          93750000
      } else {
@@ -4175,7 +4181,7 @@ index 07aedb0..e1b4762 100644
      };
  
      map_instructions(device);
-@@ -262,59 +297,23 @@ pub fn run(device: &mut device::Device) {
+@@ -262,59 +303,23 @@ pub fn run(device: &mut device::Device) {
      device.cpu.running = true;
      while device.cpu.running {
          device.cpu.gpr[0] = 0; // gpr 0 is read only
@@ -4248,7 +4254,7 @@ index 07aedb0..e1b4762 100644
          }
          device::cop0::add_cycles(device, 1);
          if device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > device.cpu.next_event_count {
-@@ -322,3 +321,74 @@ pub fn run(device: &mut device::Device) {
+@@ -322,3 +327,74 @@ pub fn run(device: &mut device::Device) {
          }
      }
  }
@@ -4324,7 +4330,7 @@ index 07aedb0..e1b4762 100644
 +    }
 +}
 diff --git a/src/device/cpu_instructions.rs b/src/device/cpu_instructions.rs
-index 6496c9b..332d1f2 100644
+index 6496c9b..268d430 100644
 --- a/src/device/cpu_instructions.rs
 +++ b/src/device/cpu_instructions.rs
 @@ -56,6 +56,14 @@ pub fn check_relative_idle_loop(device: &mut device::Device, opcode: u32) {
@@ -4342,7 +4348,7 @@ index 6496c9b..332d1f2 100644
          device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] = device.cpu.next_event_count
      }
  }
-@@ -68,6 +76,14 @@ fn check_absolute_idle_loop(device: &mut device::Device, target: u64) {
+@@ -68,16 +76,113 @@ fn check_absolute_idle_loop(device: &mut device::Device, target: u64) {
              device::memory::AccessSize::Word,
          ) == 0
      {
@@ -4357,7 +4363,106 @@ index 6496c9b..332d1f2 100644
          device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] = device.cpu.next_event_count
      }
  }
-@@ -295,6 +311,16 @@ pub fn ldr(device: &mut device::Device, opcode: u32) {
+ 
++/* PSGopher: an idle thread that only calls libultra's osYieldThread in a loop ("loop: jal osYieldThread;
++ * nop; j loop; nop"; seen in 0x80000520 of a cartridge with its own idle thread) is not a branch to itself,
++ * so the check above never skips it: every iteration is a whole thread switch, and with the clock raised
++ * the emulator runs more of them for nothing (about 17,800 a VI at 468.75 MHz). When the run queue is
++ * empty the yield puts the same thread straight back, so nothing changes before the next event, as in the
++ * loops above, and the count goes to it. PSGOPHER_IDLE_YIELD=skip; off by default. */
++pub static IDLE_YIELD_SKIP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/* osYieldThread as libultra builds it, with the addresses (lui/lw/addiu immediates, jal targets) masked */
++const YIELD_THREAD: [(u32, u32); 18] = [
++    (0x27bdffe8, 0xffffffff), // addiu sp,sp,-24
++    (0xafbf0014, 0xffffffff), // sw ra,20(sp)
++    (0x0c000000, 0xfc000000), // jal __osDisableInt
++    (0xafb00010, 0xffffffff), // sw s0,16(sp)
++    (0x3c030000, 0xffff0000), // lui v1,%hi(__osRunningThread)
++    (0x8c630000, 0xffff0000), // lw v1,%lo(__osRunningThread)(v1)
++    (0x3c040000, 0xffff0000), // lui a0,%hi(__osRunQueue)
++    (0x24840000, 0xffff0000), // addiu a0,a0,%lo(__osRunQueue)
++    (0x24050002, 0xffffffff), // li a1,OS_STATE_RUNNABLE
++    (0x00408021, 0xffffffff), // move s0,v0
++    (0x0c000000, 0xfc000000), // jal __osEnqueueAndYield
++    (0xa4650010, 0xffffffff), // sh a1,16(v1)
++    (0x0c000000, 0xfc000000), // jal __osRestoreInt
++    (0x02002021, 0xffffffff), // move a0,s0
++    (0x8fbf0014, 0xffffffff), // lw ra,20(sp)
++    (0x8fb00010, 0xffffffff), // lw s0,16(sp)
++    (0x03e00008, 0xffffffff), // jr ra
++    (0x27bd0018, 0xffffffff), // addiu sp,sp,24
++];
++
++/* a word of cached RDRAM as the CPU sees it (a dirty D-cache line first), without touching the caches */
++fn kseg0_word(device: &device::Device, address: u64) -> Option<u32> {
++    if address & 0xFFFFFFFFE0000000 != 0xFFFFFFFF80000000 || address & 3 != 0 {
++        return None;
++    }
++    let phys = address & 0x1FFFFFFF;
++    if phys >= device.rdram.size as u64 {
++        return None;
++    }
++    let line = device::cache::dcache_line(address);
++    if device::cache::dcache_hit(device, line, phys) {
++        return Some(device.memory.dcache[line].words[((phys >> 2) & 3) as usize]);
++    }
++    Some(device.memory.fast_read[(phys >> 16) as usize](device, phys, device::memory::AccessSize::Word))
++}
++
++/* at "j loop" (target is this pc - 8) */
++fn check_idle_yield_loop(device: &mut device::Device, target: u64) {
++    if !IDLE_YIELD_SKIP.load(std::sync::atomic::Ordering::Relaxed) || target != device.cpu.pc.wrapping_sub(8) {
++        return;
++    }
++    let (Some(call), Some(slot), Some(own_slot)) = (
++        kseg0_word(device, target),
++        kseg0_word(device, target + 4),
++        kseg0_word(device, device.cpu.pc + 4),
++    ) else {
++        return;
++    };
++    if call >> 26 != 3 || slot != 0 || own_slot != 0 {
++        return;
++    }
++    let function = (target + 4) & 0xFFFFFFFFF0000000 | ((call & 0x3FFFFFF) << 2) as u64;
++    let mut words = [0u32; 18];
++    for (i, (pattern, mask)) in YIELD_THREAD.iter().enumerate() {
++        match kseg0_word(device, function + 4 * i as u64) {
++            Some(w) if w & mask == *pattern => words[i] = w,
++            _ => return,
++        }
++    }
++    let run_queue = se32((((words[6] & 0xFFFF) as i32) << 16).wrapping_add(words[7] as u16 as i16 as i32));
++    /* the queue's first thread; an empty queue holds only the tail, whose priority is -1 */
++    let Some(first) = kseg0_word(device, run_queue) else {
++        return;
++    };
++    if kseg0_word(device, se32(first as i32) + 4) != Some(0xFFFFFFFF) {
++        return;
++    }
++    #[cfg(target_vendor = "sie")]
++    crate::psgopher::emu_add(
++        2,
++        device
++            .cpu
++            .next_event_count
++            .saturating_sub(device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG]),
++    );
++    device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] = device.cpu.next_event_count
++}
++
+ pub fn j(device: &mut device::Device, opcode: u32) {
+     if device::cpu::in_delay_slot_taken(device) {
+         return;
+     }
+     let target = (device.cpu.pc + 4) & 0xFFFFFFFFF0000000 | ((opcode & 0x3FFFFFF) << 2) as u64;
+     check_absolute_idle_loop(device, target);
++    check_idle_yield_loop(device, target);
+     device.cpu.branch_state.state = device::cpu::State::Take;
+     device.cpu.branch_state.pc = target
+ }
+@@ -295,6 +400,16 @@ pub fn ldr(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn lb(device: &mut device::Device, opcode: u32) {
@@ -4374,7 +4479,7 @@ index 6496c9b..332d1f2 100644
      let (phys_address, cached, err) = device::memory::translate_address(
          device,
          device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16)),
-@@ -314,6 +340,16 @@ pub fn lb(device: &mut device::Device, opcode: u32) {
+@@ -314,6 +429,16 @@ pub fn lb(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn lh(device: &mut device::Device, opcode: u32) {
@@ -4391,7 +4496,7 @@ index 6496c9b..332d1f2 100644
      let (phys_address, cached, err) = device::memory::translate_address(
          device,
          device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16)),
-@@ -360,6 +396,16 @@ pub fn lwl(device: &mut device::Device, opcode: u32) {
+@@ -360,6 +485,16 @@ pub fn lwl(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn lw(device: &mut device::Device, opcode: u32) {
@@ -4408,7 +4513,7 @@ index 6496c9b..332d1f2 100644
      let (phys_address, cached, err) = device::memory::translate_address(
          device,
          device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16)),
-@@ -378,6 +424,16 @@ pub fn lw(device: &mut device::Device, opcode: u32) {
+@@ -378,6 +513,16 @@ pub fn lw(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn lbu(device: &mut device::Device, opcode: u32) {
@@ -4425,7 +4530,7 @@ index 6496c9b..332d1f2 100644
      let (phys_address, cached, err) = device::memory::translate_address(
          device,
          device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16)),
-@@ -397,6 +453,16 @@ pub fn lbu(device: &mut device::Device, opcode: u32) {
+@@ -397,6 +542,16 @@ pub fn lbu(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn lhu(device: &mut device::Device, opcode: u32) {
@@ -4442,7 +4547,7 @@ index 6496c9b..332d1f2 100644
      let (phys_address, cached, err) = device::memory::translate_address(
          device,
          device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16)),
-@@ -445,6 +511,16 @@ pub fn lwr(device: &mut device::Device, opcode: u32) {
+@@ -445,6 +600,16 @@ pub fn lwr(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn lwu(device: &mut device::Device, opcode: u32) {
@@ -4459,7 +4564,7 @@ index 6496c9b..332d1f2 100644
      let (phys_address, cached, err) = device::memory::translate_address(
          device,
          device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16)),
-@@ -463,6 +539,20 @@ pub fn lwu(device: &mut device::Device, opcode: u32) {
+@@ -463,6 +628,20 @@ pub fn lwu(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn sb(device: &mut device::Device, opcode: u32) {
@@ -4480,7 +4585,7 @@ index 6496c9b..332d1f2 100644
      let (phys_address, cached, err) = device::memory::translate_address(
          device,
          device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16)),
-@@ -484,6 +574,20 @@ pub fn sb(device: &mut device::Device, opcode: u32) {
+@@ -484,6 +663,20 @@ pub fn sb(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn sh(device: &mut device::Device, opcode: u32) {
@@ -4501,7 +4606,7 @@ index 6496c9b..332d1f2 100644
      let (phys_address, cached, err) = device::memory::translate_address(
          device,
          device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16)),
-@@ -532,6 +636,20 @@ pub fn swl(device: &mut device::Device, opcode: u32) {
+@@ -532,6 +725,20 @@ pub fn swl(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn sw(device: &mut device::Device, opcode: u32) {
@@ -4522,7 +4627,7 @@ index 6496c9b..332d1f2 100644
      let (phys_address, cached, err) = device::memory::translate_address(
          device,
          device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16)),
-@@ -628,6 +746,8 @@ pub fn swr(device: &mut device::Device, opcode: u32) {
+@@ -628,6 +835,8 @@ pub fn swr(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn cache(device: &mut device::Device, opcode: u32) {
@@ -4531,7 +4636,7 @@ index 6496c9b..332d1f2 100644
      let virt_address = device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16));
      let (phys_address, _, err) =
          device::memory::translate_address(device, virt_address, device::memory::AccessType::Read);
-@@ -794,6 +914,16 @@ pub fn lld(device: &mut device::Device, opcode: u32) {
+@@ -794,6 +1003,16 @@ pub fn lld(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn ld(device: &mut device::Device, opcode: u32) {
@@ -4548,7 +4653,7 @@ index 6496c9b..332d1f2 100644
      let (phys_address, cached, err) = device::memory::translate_address(
          device,
          device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16)),
-@@ -875,6 +1005,15 @@ pub fn scd(device: &mut device::Device, opcode: u32) {
+@@ -875,6 +1094,15 @@ pub fn scd(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn sd(device: &mut device::Device, opcode: u32) {

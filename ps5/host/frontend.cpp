@@ -1941,6 +1941,9 @@ void Frontend::bench(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f
 		s.rows.push_back(field_row("vi_timing", "VI Timing",
 		                           "Selects how long a picture lasts when a game sets a video mode no television could show. Accurate keeps the N64's timing, which runs such a game many times too fast and shows it slowed down. Compatible gives it the 60 pictures a second most emulators do, which some romhacks are made for.",
 		                           { { "Accurate", 0 }, { "Compatible", 1 } }, 0));
+		s.rows.push_back(field_row("idle_thread", "Idle Thread",
+		                           "Selects how a game's idle thread is run when it only hands the CPU back in a loop. Run runs every turn of the loop, which costs more processing the faster the clock. Skip goes straight to the next event, as for an ordinary idle loop, which keeps fast clocks smooth.",
+		                           { { "Run", 0 }, { "Skip", 1 } }, 0));
 		{
 			/* the 64DD's IPL: Gopher64 takes the first 4 MB file in data/64dd whose region suits the disk */
 			Row r;
