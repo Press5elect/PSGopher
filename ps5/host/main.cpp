@@ -156,6 +156,7 @@ struct Benchmark {
    int warmup_vis = 300, measure_vis = 0; /* the window, in VIs after the game's first present (0: off) */
    int repeat = 1;              /* the whole sweep this many times, interleaved (1x 2x 4x 8x, 1x 2x ...) */
    bool cold = false;           /* the shader cache emptied before each run (cache cold), else kept (warm) */
+   bool layouts = false;        /* each run twice, Thread Layout Shared then Cores of Their Own ("layout both") */
    uint64_t watched_since = 0; /* when Gopher64's video was up */
 };
 static Benchmark bench;
@@ -187,6 +188,8 @@ static void read_benchmark(const std::string &path)
          bench.repeat = std::max(1, atoi(value));
       else if (!strcmp(word, "cache"))
          bench.cold = !strcmp(value, "cold");
+      else if (!strcmp(word, "layout"))
+         bench.layouts = !strcmp(value, "both");
       else if (!strcmp(word, "upscale")) {
          char *at = value;
          while (*at) {
@@ -205,10 +208,11 @@ static void read_benchmark(const std::string &path)
    for (int u : bench.upscales)
       factors += std::to_string(u) + "x ";
    say("benchmark: rom '%s', from %s, upscale %s, %d time(s); a run: %d VIs of warm-up then %d measured%s; "
-       "speed limiter %s; shader cache %s",
+       "speed limiter %s; shader cache %s%s",
        bench.rom.c_str(), bench.state >= 0 ? ("probe " + std::to_string(bench.state)).c_str() : "the start",
        factors.empty() ? "as set" : factors.c_str(), bench.repeat, bench.warmup_vis, bench.measure_vis,
-       bench.measure_vis ? "" : " (no window: seconds only)", bench.unlimited ? "off" : "on", bench.cold ? "cold" : "warm");
+       bench.measure_vis ? "" : " (no window: seconds only)", bench.unlimited ? "off" : "on", bench.cold ? "cold" : "warm",
+       bench.layouts ? "; each run with Thread Layout Shared, then Cores of Their Own" : "");
 }
 
 /* Gopher64's own events (parallel-rdp's interface): 4 toggles the speed limiter, 3 ends the game */
@@ -239,12 +243,21 @@ static int play(const std::string &rom, int load_state);
 /* The benchmark's sweep (benchmark.txt, or a probe's Benchmark on the board): one run a factor, each
  * from the same probe, the whole sweep `repeat` times interleaved; Gopher64's upscale is put back
  * after. *results gets each factor's average speed ("1x 98% · 2x 85% ..."). */
-static int run_sweep(psgopher::TitleSettings &settings, const std::string &rom, std::string *results)
+static int run_sweep(const psgopher::TitleSettings &settings, const std::string &rom, std::string *results)
 {
    const int64_t upscale_before = psgopher_setting_get("video.upscale");
    std::vector<int> runs = bench.upscales;
    if (runs.empty())
       runs.push_back(0); /* (as set) */
+   /* layout both: each factor twice, Shared (-1 in layouts) then Cores of Their Own (1); else as set (0) */
+   std::vector<int> layouts(runs.size(), 0);
+   if (bench.layouts) {
+      std::vector<int> paired, paired_layouts;
+      for (int u : runs)
+         for (int l : { -1, 1 })
+            paired.push_back(u), paired_layouts.push_back(l);
+      runs = paired, layouts = paired_layouts;
+   }
    std::vector<double> speed_sum(runs.size(), 0.0);
    std::vector<int> speed_n(runs.size(), 0);
    int status = 0;
@@ -257,13 +270,15 @@ static int run_sweep(psgopher::TitleSettings &settings, const std::string &rom, 
          psgopher_setting_set("video.upscale", runs[r]);
       const long long factor = (long long)psgopher_setting_get("video.upscale");
       char label[64];
-      snprintf(label, sizeof(label), "%lldx #%zu", factor, k / runs.size() + 1);
+      snprintf(label, sizeof(label), "%lldx%s #%zu", factor, layouts[r] < 0 ? " shared" : layouts[r] > 0 ? " own cores" : "", k / runs.size() + 1);
       say("benchmark: run %zu of %zu: upscale %s", k + 1, total, label);
       if (bench.cold)
          remove_tree(std::string(ROOT) + "/cache/radv", false); /* the driver's shader cache, emptied */
       char path[160];
       snprintf(path, sizeof(path), "%s/bench-%lld-%lldx-%zu.csv", ROOT, (long long)time(nullptr), factor, k / runs.size() + 1);
       settings.applyHdr();
+      if (layouts[r])
+         setenv("PSGOPHER_THREAD_LAYOUT", layouts[r] > 0 ? "on" : "off", 1); /* (over the setting, for this run) */
       bench.watched_since = 0;
       psgopher_bench_window(bench.warmup_vis, bench.measure_vis);
       psgopher_bench_start(path);
@@ -288,10 +303,10 @@ static int run_sweep(psgopher::TitleSettings &settings, const std::string &rom, 
    if (results) {
       results->clear();
       for (size_t r = 0; r < runs.size(); r++) {
-         char part[48];
+         char part[64];
          if (speed_n[r])
-            snprintf(part, sizeof(part), "%s%dx %.0f%%", results->empty() ? "" : " \xC2\xB7 ", runs[r] ? runs[r] : (int)upscale_before,
-                     speed_sum[r] / speed_n[r]);
+            snprintf(part, sizeof(part), "%s%dx%s %.0f%%", results->empty() ? "" : " \xC2\xB7 ", runs[r] ? runs[r] : (int)upscale_before,
+                     layouts[r] < 0 ? " shared" : layouts[r] > 0 ? " own cores" : "", speed_sum[r] / speed_n[r]);
          else
             snprintf(part, sizeof(part), "%s%dx not measured", results->empty() ? "" : " \xC2\xB7 ", runs[r] ? runs[r] : (int)upscale_before);
          *results += part;
@@ -532,6 +547,22 @@ int main()
          const int status = run_sweep(settings, chosen.rom, &results);
          bench = Benchmark{};
          notice = status == 0 ? "Benchmark: " + results + " (each part in the boot log)" : last_error();
+         continue;
+      }
+      if (chosen.layoutBenchmark) {
+         /* a probe's R1 on the board: Thread Layout Shared, then Cores of Their Own, three times, interleaved,
+          * from the probe with the game's own settings; the speed limiter off, so each run's speed is how fast
+          * the console emulates the scene (1200 VIs measured after 300 of warm-up) */
+         psgopher::GameScope scope(chosen.key, chosen.keyFromHeader, settings, chosen.crc);
+         bench = Benchmark{};
+         bench.on = true, bench.state = chosen.load_state, bench.layouts = true, bench.unlimited = true;
+         bench.warmup_vis = 300, bench.measure_vis = 1200, bench.repeat = 3;
+         say("benchmark: %s from probe %d: Thread Layout Shared and Cores of Their Own, three times; the speed limiter off; "
+             "300 VIs of warm-up, 1200 measured", chosen.rom.c_str(), chosen.load_state);
+         std::string results;
+         const int status = run_sweep(scope.settings(), chosen.rom, &results);
+         bench = Benchmark{};
+         notice = status == 0 ? "Thread layouts: " + results + " (each run in the boot log)" : last_error();
          continue;
       }
       const double started = now_seconds();

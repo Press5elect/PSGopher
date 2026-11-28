@@ -65,7 +65,7 @@ Files the title reads, in `/data/psgopher/` (create them over FTP):
 | `elevation-off.txt` (in the title folder) | stay in the sandbox (no USB drives); BENCH, This console writes it |
 | `probe.txt` | run the console probe instead of a game, then exit (`probe:` lines) |
 | `config/psgopher.ini` | the display (`display = 60`, `120` or `vrr`), HDR10 (`hdr = on`, `hdr_white`, `hdr_peak`), the stats overlay (`stats = on`); BENCH and the quick menu write it |
-| `benchmark.txt` | benchmark mode: lines `rom <file>`, `seconds <n>`, `unlimited` (`bench:` lines, `bench-<time>.csv`) |
+| `benchmark.txt` | benchmark mode: lines `rom <file>`, `seconds <n>`, `unlimited`, `layout both` (each run with Thread Layout Shared, then Cores of Their Own) (`bench:` lines, `bench-<time>.csv`) |
 
 
 ## Test files

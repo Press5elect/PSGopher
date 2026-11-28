@@ -1078,6 +1078,13 @@ void Frontend::probePicker(ImDrawList *dl, const PadInput &pad, const FrontendFo
 		host_.benchmark(g, slot);
 		return;
 	}
+	/* the same scene with Thread Layout Shared and Cores of Their Own, three times each, interleaved */
+	if ((pad.pressed & PAD_R1) && n > 0 && host_.layout_benchmark && !(host_.busy && host_.busy())) {
+		const int slot = probes_[probes_open_].slot;
+		probes_open_ = -1;
+		host_.layout_benchmark(g, slot);
+		return;
+	}
 	const board::Look look = lookFor(g);
 	const float x = 1920 - 64 - 470, y = 150, w = 470;
 	const float h = 28 + 13 + 16 + 50 + 20 + n * 62 + 40;
@@ -1098,7 +1105,7 @@ void Frontend::probePicker(ImDrawList *dl, const PadInput &pad, const FrontendFo
 		cy += 62;
 	}
 	ink.text(f.mono, 14, 64, 1046, kDim,
-	         "\xE2\x96\xB2 \xE2\x96\xBC  PROBE      \xE2\x9C\x95  POWER ON FROM IT      \xE2\x96\xB3  BENCHMARK 1\xC3\x97 2\xC3\x97 4\xC3\x97 8\xC3\x97      \xE2\x97\x8B  BACK", .08f);
+	         "\xE2\x96\xB2 \xE2\x96\xBC  PROBE      \xE2\x9C\x95  POWER ON FROM IT      \xE2\x96\xB3  BENCHMARK 1\xC3\x97 2\xC3\x97 4\xC3\x97 8\xC3\x97      R1  COMPARE THREAD LAYOUTS      \xE2\x97\x8B  BACK", .08f);
 }
 
 /* the game's cheats, as Gopher64 has them */

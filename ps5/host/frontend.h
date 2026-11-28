@@ -75,6 +75,7 @@ struct FrontendHost {
 	std::string display_at_start;                      // the refresh the display opened with
 	std::function<void(const Game &, int)> play;       // a game, with a probe's slot (-1 none)
 	std::function<void(const Game &, int)> benchmark;  // a benchmark from a probe (1x 2x 4x 8x)
+	std::function<void(const Game &, int)> layout_benchmark; // a probe's Thread Layouts compared
 	std::function<void()> shares;                      // the share manager
 	std::function<void()> close;                       // close PSGopher
 	/* the updater (update.h): its status, polled each frame, and its steps; install() true means the

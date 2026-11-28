@@ -4,6 +4,10 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
+- Added: **Compare Thread Layouts** on a probe (the board's probe list, R1): the probe runs six times
+  with the speed limiter off, Thread Layout Shared and Cores of Their Own in turn, with the game's
+  own settings, and the board shows each layout's speed (each run's `benchmark window` line in the
+  boot log). `layout both` in `benchmark.txt` does the same for benchmark mode.
 - Added: **Thread Layout** (BENCH > Video, off): Cores of Their Own keeps the emulation thread (the
   VR4300, the RSP and parallel-rdp's command processing) on a core of its own with the core's second
   hardware thread empty, the graphics driver's recording thread on another core and the title's

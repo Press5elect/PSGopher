@@ -1455,6 +1455,11 @@ MenuResult runMenu(const std::string &notice)
 			m->result.benchmark = true;
 			m->play(g);
 		};
+		host.layout_benchmark = [m](const Game &g, int slot) {
+			m->result.load_state = slot;
+			m->result.layoutBenchmark = true;
+			m->play(g);
+		};
 		host.shares = [m] { m->go(Screen::Shares); };
 		host.close = [m] {
 			m->result.play = false;
