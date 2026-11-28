@@ -117,7 +117,7 @@ echo "==> the PS5 code compiled"
 $compile_only && exit 0
 
 objects=()
-for object in main platform psgopher_sdl3 rust_stubs bench libc_gaps rust_abi crash videoout_hooks sandbox title_settings game_settings expansion_pak library romhack nointro shares write_broker menu quickmenu board frontend image web update update_net \
+for object in main platform psgopher_sdl3 rust_stubs bench thread_layout libc_gaps rust_abi crash videoout_hooks sandbox title_settings game_settings expansion_pak library romhack nointro shares write_broker menu quickmenu board frontend image web update update_net \
     ps5_vfs ps5_vfs_smb ps5_vfs_nfs ps5_vfs_ftp imgui_imgui imgui_imgui_draw imgui_imgui_tables imgui_imgui_widgets \
     imgui_imgui_impl_vulkan; do
     objects+=("$work/obj/$object.o")
