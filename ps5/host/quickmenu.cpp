@@ -58,6 +58,7 @@ extern "C" {
 int psgopher_overlay_texture(uint32_t id, int width, int height, const void *rgba);
 void psgopher_overlay_texture_free(uint32_t id);
 void psgopher_overlay_size(int *width, int *height);
+void psgopher_pak_swap(void) __attribute__((weak));
 void psgopher_overlay_present(const psgopher_overlay_vertex *vertices, uint32_t vertex_count, const uint32_t *indices,
                               uint32_t index_count, const psgopher_overlay_command *commands, uint32_t command_count);
 void psgopher_overlay_set(const psgopher_overlay_vertex *vertices, uint32_t vertex_count, const uint32_t *indices,
@@ -195,6 +196,7 @@ void QuickMenu::draw(const struct pad &p, float scale)
       snprintf(kept_text, sizeof(kept_text), "%d kept", kept());
       items.push_back({ "Load a probe", kept_text, kept() > 0, -2, 0 });
       items.push_back({ "Stats overlay", stats_on ? "on" : "off", true, -4, 0 });
+      items.push_back({ "Swap pak", "player 1", psgopher_pak_swap != nullptr, -5, 0 });
       items.push_back({ "Press reset", "the board's button", true, 3, 0 });
       items.push_back({ "Eject cartridge", "back to the board", true, 4, 0 });
    } else {
@@ -236,6 +238,11 @@ void QuickMenu::draw(const struct pad &p, float scale)
       } else if (it.action == -3) {
          page = Page::Main;
          cursor = 0;
+      } else if (it.action == -5) {
+         /* as Gopher64's pak hotkey: Controller Pak, Rumble Pak (and the Transfer Pak), with its message */
+         if (psgopher_pak_swap)
+            psgopher_pak_swap();
+         finish(0);
       } else if (it.action == -4) {
          stats_on = !stats_on;
          psgopher::TitleSettings t;

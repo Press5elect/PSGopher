@@ -122,6 +122,8 @@ void TitleSettings::load()
 			downsample = std::clamp(atoi(value), 0, 3);
 		else if (!strcmp(key, "vi_timing"))
 			viTiming = !strcmp(value, "compatible") ? 1 : 0;
+		else if (!strncmp(key, "pak_", 4) && key[4] >= '1' && key[4] <= '4' && !key[5])
+			pak[key[4] - '1'] = !strcmp(value, "controller") ? 1 : !strcmp(value, "rumble") ? 2 : !strcmp(value, "none") ? 3 : 0;
 		else if (!strcmp(key, "idle_thread"))
 			idleThread = !strcmp(value, "skip") ? 1 : 0;
 		else if (!strcmp(key, "cpu_timing"))
@@ -297,6 +299,16 @@ bool TitleSettings::save() const
 		         idleThread ? "skip" : "run");
 	}
 	{
+		static const char *const kPakWords[] = { "auto", "controller", "rumble", "none" };
+		const size_t used = strlen(text);
+		snprintf(text + used, sizeof(text) - used,
+		         "# pak_1 .. pak_4: the pak in each port's controller at the start: auto (Gopher64's: a Controller Pak, a Transfer\n"
+		         "# Pak with a Game Boy ROM), controller, rumble or none; the quick menu's Swap Pak changes player 1's\n"
+		         "pak_1 = %s\npak_2 = %s\npak_3 = %s\npak_4 = %s\n",
+		         kPakWords[std::clamp(pak[0], 0, 3)], kPakWords[std::clamp(pak[1], 0, 3)], kPakWords[std::clamp(pak[2], 0, 3)],
+		         kPakWords[std::clamp(pak[3], 0, 3)]);
+	}
+	{
 		static const char *const kSharpeningWords[] = { "off", "low", "medium", "high" };
 		const size_t used = strlen(text);
 		snprintf(text + used, sizeof(text) - used,
@@ -357,6 +369,10 @@ const Field kFields[] = {
 	{ "vi_timing", [](const TitleSettings &t) -> int64_t { return t.viTiming; }, [](TitleSettings &t, int64_t v) { t.viTiming = v ? 1 : 0; } },
 	{ "cpu_timing", [](const TitleSettings &t) -> int64_t { return t.cpuTiming; }, [](TitleSettings &t, int64_t v) { t.cpuTiming = v ? 1 : 0; } },
 	{ "idle_thread", [](const TitleSettings &t) -> int64_t { return t.idleThread; }, [](TitleSettings &t, int64_t v) { t.idleThread = v ? 1 : 0; } },
+	{ "pak_1", [](const TitleSettings &t) -> int64_t { return t.pak[0]; }, [](TitleSettings &t, int64_t v) { t.pak[0] = (int)std::clamp<int64_t>(v, 0, 3); } },
+	{ "pak_2", [](const TitleSettings &t) -> int64_t { return t.pak[1]; }, [](TitleSettings &t, int64_t v) { t.pak[1] = (int)std::clamp<int64_t>(v, 0, 3); } },
+	{ "pak_3", [](const TitleSettings &t) -> int64_t { return t.pak[2]; }, [](TitleSettings &t, int64_t v) { t.pak[2] = (int)std::clamp<int64_t>(v, 0, 3); } },
+	{ "pak_4", [](const TitleSettings &t) -> int64_t { return t.pak[3]; }, [](TitleSettings &t, int64_t v) { t.pak[3] = (int)std::clamp<int64_t>(v, 0, 3); } },
 	{ "rdp_timing", [](const TitleSettings &t) -> int64_t { return t.rdpTiming; }, [](TitleSettings &t, int64_t v) { t.rdpTiming = v ? 1 : 0; } },
 	{ "overclock_speed", [](const TitleSettings &t) -> int64_t { return t.overclockSpeed; },
 	  [](TitleSettings &t, int64_t v) { t.overclockSpeed = (int)std::clamp<int64_t>(v, 0, 6); } },
@@ -457,6 +473,14 @@ void TitleSettings::applyHdr() const
 	setenv("PSGOPHER_VI_TIMING", viTiming ? "compatible" : "accurate", 1);
 	/* an idle thread's yield loop: read when the game's CPU starts (cpu.rs) */
 	setenv("PSGOPHER_IDLE_YIELD", idleThread ? "skip" : "run", 1);
+	/* each port's pak at the start: read when the PIF starts (pif.rs) */
+	{
+		static const char *const kPakWords[] = { "auto", "controller", "rumble", "none" };
+		std::string paks;
+		for (int i = 0; i < 4; i++)
+			paks += std::string(i ? "," : "") + kPakWords[std::clamp(pak[i], 0, 3)];
+		setenv("PSGOPHER_PAKS", paks.c_str(), 1);
+	}
 	setenv("PSGOPHER_DEINTERLACE", deinterlace == 1 ? "blend" : "bob", 1);
 	say("rdp: compute waves %d wide, 8/16-bit arithmetic %s%s", wave32 ? 32 : 64, smallTypes ? "on" : "off (parallel-rdp's choice on RADV)",
 	    gpuTiming ? ", GPU timing on" : "");

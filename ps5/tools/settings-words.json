@@ -54,6 +54,22 @@
   "label": "written",
   "choices": "written"
  },
+ "pak_1": {
+  "label": "written",
+  "choices": "written"
+ },
+ "pak_2": {
+  "label": "written",
+  "choices": "written"
+ },
+ "pak_3": {
+  "label": "written",
+  "choices": "written"
+ },
+ "pak_4": {
+  "label": "written",
+  "choices": "written"
+ },
  "rdp_timing": {
   "label": "written",
   "choices": "written"

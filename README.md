@@ -47,8 +47,8 @@ not included: choose your 4 MB dump of it in BENCH > Emulation > 64DD IPL (✕),
   native-resolution texture rectangles, crop overscan, VSync, shader compiles, the graphics driver's thread), Screen & Sound (CRT shader, widescreen, integer scaling,
   the audio buffer: 33 to 133 ms, 67 by default), TV Output (59.94 Hz, 119.88 Hz or variable refresh;
   HDR10 and its brightness), Emulation (overclock and its speed, Expansion Pak: Auto, On or Off, RDP, CPU and VI timing, the idle thread, the 64DD IPL, rewind), Controllers
-  (each port: enabled, which DualSense, its input profile, its Transfer Pak with the Game Boy
-  ROM and save), Profiles (every N64 button's DualSense control: ✕ then press it; the deadzone),
+  (each port: enabled, which DualSense, its input profile, its pak: Controller Pak, Rumble Pak or
+  none, its Transfer Pak with the Game Boy ROM and save; the quick menu's Swap pak changes player 1's), Profiles (every N64 button's DualSense control: ✕ then press it; the deadzone),
   Hotkeys and Console (network shares, the sandbox, game folders, searching again, fast writes,
   updates, exiting). ▲ ▼ setting, ◄ ► change, ✕ choose; the line below says what
   the setting does. Gopher64's settings keep its labels. A ◆ beside a row means the chosen game has a

@@ -4,6 +4,11 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
+- Added: **Pak** for each port (BENCH > Controllers, and per game): Auto (Gopher64's: a Controller Pak,
+  the Transfer Pak when one is plugged in), Controller Pak, Rumble Pak or None, and **Swap pak** in the
+  quick menu for player 1 (Controller Pak, Rumble Pak, Transfer Pak, as Gopher64's hotkey does, with its
+  message). Gopher64 changes paks only with its hotkey (the Hotkey Activator and B), so with Hotkeys off
+  no game could have a Rumble Pak (reported with the Expansion Pak on; the two are unrelated).
 - Added: **Idle Thread** (BENCH > Emulation, and per game): Run (as before) or Skip. A cartridge whose
   idle thread only calls libultra's `osYieldThread` in a loop (`NQ2E`'s at `0x80000520`) is not an idle
   loop Gopher64 skips, so every turn is a full thread switch: at 468.75 MHz about 17,800 a frame, 3.9

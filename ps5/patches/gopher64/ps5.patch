@@ -8433,7 +8433,7 @@ index dea4bf3..cc766a9 100644
      mut _cart_addr: u32,
      mut dram_addr: u32,
 diff --git a/src/device/pif.rs b/src/device/pif.rs
-index e4da5cf..911c4cf 100644
+index e4da5cf..a3a3e82 100644
 --- a/src/device/pif.rs
 +++ b/src/device/pif.rs
 @@ -257,7 +257,10 @@ pub fn connect_pif_channels(device: &mut device::Device) {
@@ -8459,6 +8459,21 @@ index e4da5cf..911c4cf 100644
      let s7 = 0u32;
      let cic = u32::from(device.cart.cic_seed);
      let word = (rom_type << 19) | (s7 << 18) | (reset_type << 17) | (cic << 8) | 0x3f;
+@@ -296,6 +301,14 @@ pub fn init(device: &mut device::Device) {
+                 } else {
+                     PakType::TransferPak
+                 };
++            // PSGopher: the pak chosen for the port in BENCH (a Transfer Pak with a Game Boy ROM stays)
++            #[cfg(target_vendor = "sie")]
++            if device.netplay.is_none()
++                && device.transferpaks[i].cart.rom.is_empty()
++                && let Some(pak) = crate::psgopher::start_pak(i)
++            {
++                device.pif.channels[i].pak_type = pak;
++            }
+         }
+     }
+     if vru_enabled(device) {
 diff --git a/src/device/rdram.rs b/src/device/rdram.rs
 index e8f6740..7578876 100644
 --- a/src/device/rdram.rs
@@ -9484,10 +9499,10 @@ index 4e51a1b..281736b 100644
                  disable_expansion_pak,
 diff --git a/src/psgopher.rs b/src/psgopher.rs
 new file mode 100644
-index 0000000..26f6e77
+index 0000000..514b725
 --- /dev/null
 +++ b/src/psgopher.rs
-@@ -0,0 +1,1543 @@
+@@ -0,0 +1,1567 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Additional term (GPL-3.0 section 7(b)): keep the attribution "PSGopher by Press5elect"; see PSGopher's NOTICE.
 +//! PSGopher (PS5): the entry point the title's `main` calls, and the PS5's folders.
@@ -11031,6 +11046,30 @@ index 0000000..26f6e77
 +        assert_eq!(super::archive_rom(b"not an archive", None), -1);
 +    }
 +}
++
++/// The pak each port starts with, chosen in BENCH > Controllers (PSGOPHER_PAKS: four of "auto",
++/// "controller", "rumble", "none", comma-separated): None for auto, which keeps Gopher64's choice
++/// (a Controller Pak, a Rumble Pak for the one cartridge that has no Controller Pak support, a
++/// Transfer Pak when a Game Boy ROM is chosen). Gopher64 otherwise changes paks only with a hotkey.
++pub fn start_pak(port: usize) -> Option<crate::device::controller::PakType> {
++    use crate::device::controller::PakType;
++    let text = std::env::var("PSGOPHER_PAKS").ok()?;
++    match text.split(',').nth(port)?.trim() {
++        "controller" => Some(PakType::MemPak),
++        "rumble" => Some(PakType::RumblePak),
++        "none" => Some(PakType::None),
++        _ => None,
++    }
++}
++
++/// The quick menu's Swap Pak: the next poll of player 1's controller changes its pak as Gopher64's
++/// hotkey does (Controller Pak, Rumble Pak, Transfer Pak when it has a Game Boy ROM, again).
++pub static PAK_SWAP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++#[unsafe(no_mangle)]
++pub extern "C" fn psgopher_pak_swap() {
++    PAK_SWAP.store(true, std::sync::atomic::Ordering::Relaxed);
++}
 diff --git a/src/psgopher_http.rs b/src/psgopher_http.rs
 new file mode 100644
 index 0000000..6afd808
@@ -11982,7 +12021,7 @@ index 7546f39..051af2a 100644
      }
  
 diff --git a/src/ui/input.rs b/src/ui/input.rs
-index 34c6d92..c0c5f11 100644
+index 34c6d92..9a137c5 100644
 --- a/src/ui/input.rs
 +++ b/src/ui/input.rs
 @@ -307,7 +307,9 @@ fn handle_joystick_events(ui: &mut ui::Ui) {
@@ -12010,7 +12049,7 @@ index 34c6d92..c0c5f11 100644
  fn handle_hotkeys(keys: u32, last_key_state: u32) {
      let mut event: sdl3_sys::events::SDL_Event = Default::default();
      event.user.r#type = u32::from(sdl3_sys::events::SDL_EVENT_USER);
-@@ -438,11 +447,19 @@ pub fn get(ui: &mut ui::Ui, channel: usize) -> InputData {
+@@ -438,14 +447,27 @@ pub fn get(ui: &mut ui::Ui, channel: usize) -> InputData {
      let last_key_state = ui.input.controllers[channel].last_key_state;
      ui.input.controllers[channel].last_key_state = keys;
  
@@ -12032,7 +12071,15 @@ index 34c6d92..c0c5f11 100644
          }
      } else {
          let mut pak_change_pressed = false;
-@@ -570,7 +587,7 @@ pub fn init(device: &mut device::Device, _netplay: bool) {
++        // PSGopher: the quick menu's Swap Pak, for player 1
++        #[cfg(target_vendor = "sie")]
++        if channel == 0 && crate::psgopher::PAK_SWAP.swap(false, std::sync::atomic::Ordering::Relaxed) {
++            pak_change_pressed = true;
++        }
+         for input in profile.inputs[ui::input_profile::HOTKEY].iter() {
+             if let Some(ui::config::InputItem::Key(key)) = input
+                 && unsafe { *ui.input.keyboard_state.offset(key.id as isize) }
+@@ -570,7 +592,7 @@ pub fn init(device: &mut device::Device, _netplay: bool) {
                      .input_profiles
                      .get(&ui.config.input.input_profile_binding[i])
              {

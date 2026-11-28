@@ -69,6 +69,8 @@ extern "C" double now_seconds(void)
 }
 extern "C" int psgopher_where(int) { return 0; } /* (the freeze watchdog's mark: bench.c) */
 extern "C" void psgopher_where_restore(int) {}
+static int g_pak_swaps = 0;
+extern "C" void psgopher_pak_swap(void) { g_pak_swaps++; } /* (the core's: psgopher.rs) */
 extern "C" void psgopher_live_read(struct psgopher_live *out)
 {
    *out = {};
@@ -307,8 +309,11 @@ int main(int argc, char **argv)
    /* load a probe: the newest is chosen first (3) */
    a = run({ PAD_DOWN, PAD_DOWN, PAD_CROSS, PAD_CROSS }, 2, "3-load");
    CHECK(a.action == 2 && a.slot == 3);
-   /* reset (below the stats overlay's switch), quit */
+   /* swap player 1's pak (below the stats overlay's switch): the game resumes */
    a = run({ PAD_DOWN, PAD_DOWN, PAD_DOWN, PAD_DOWN, PAD_CROSS });
+   CHECK(a.action == 0 && g_pak_swaps == 1);
+   /* reset, quit */
+   a = run({ PAD_DOWN, PAD_DOWN, PAD_DOWN, PAD_DOWN, PAD_DOWN, PAD_CROSS });
    CHECK(a.action == 3);
    a = run({ PAD_UP, PAD_CROSS });
    CHECK(a.action == 4);
@@ -317,7 +322,7 @@ int main(int argc, char **argv)
    CHECK(a.action == 0);
    /* the textures are given back at each close; every close holds the game's input */
    CHECK(g_textures.empty());
-   CHECK(g_holds == 6);
+   CHECK(g_holds == 7);
    CHECK(g_presents > 30);
    if (failures) {
       std::fprintf(stderr, "test_quickmenu: %d check(s) failed\n", failures);

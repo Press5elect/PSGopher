@@ -2000,7 +2000,7 @@ void Frontend::bench(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f
 	}
 	/* Controllers */
 	{
-		Section s{ "Controllers", "port1", "Selects, for each port, whether a controller is plugged in, which DualSense plays it, its input profile and its Transfer Pak.", {} };
+		Section s{ "Controllers", "port1", "Selects, for each port, whether a controller is plugged in, which DualSense plays it, its input profile, its pak and its Transfer Pak.", {} };
 		for (int i = 0; i < 4; i++) {
 			const std::string n = std::to_string(i + 1), idx = std::to_string(i);
 			static std::string enabled_keys[4], assign_keys[4], profile_keys[4], tpak_keys[4], rom_keys[4], ram_keys[4];
@@ -2034,6 +2034,11 @@ void Frontend::bench(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f
 					host_.set_text(profile_keys[i].c_str(), profiles[v]);
 			};
 			s.rows.push_back(prof);
+			static std::string pak_keys[4];
+			pak_keys[i] = "pak_" + n;
+			s.rows.push_back(field_row(pak_keys[i], "Port " + n + " \xC2\xB7 Pak",
+			                           "Selects the pak in the controller of port " + n + " when a game starts. Auto gives a Controller Pak, or the Transfer Pak when one is plugged in. The quick menu's Swap Pak changes player 1's pak while playing.",
+			                           { { "Auto", 0 }, { "Controller Pak", 1 }, { "Rumble Pak", 2 }, { "None", 3 } }, 0));
 			s.rows.push_back(choose(tpak_keys[i].c_str(), "Port " + n + " \xC2\xB7 Transfer Pak", "When enabled, plugs a Transfer Pak into port " + n + ". Its Game Boy ROM and save are selected below.",
 			                        { { "Off", 0 }, { "On", 1 } }, 0));
 			for (int which = 0; which < 2; which++) {
