@@ -506,11 +506,14 @@ void psgopher_stall_configure(int threshold_ms, int period_ms)
 }
 
 /* a VI completed on the emulation thread (the first call says which thread that is) */
+void psgopher_layout_emulation_thread(void) __attribute__((weak)); /* (thread_layout.c: the console's) */
 void psgopher_stall_vi(void)
 {
    if (!atomic_load_explicit(&stall_emu_known, memory_order_relaxed)) {
       stall_emu = pthread_self();
       atomic_store(&stall_emu_known, true);
+      if (psgopher_layout_emulation_thread)
+         psgopher_layout_emulation_thread();
    }
    const uint64_t now = now_ns(CLOCK_MONOTONIC), previous = atomic_load_explicit(&stall_last_vi_ns, memory_order_relaxed);
    if (previous && now - previous > atomic_load_explicit(&stall_peak_ns, memory_order_relaxed))

@@ -80,6 +80,7 @@ compile() { # language output source flags...
 compile -std=c11 platform.o "$root/ps5/host/platform.c"
 compile -std=c11 rust_stubs.o "$root/ps5/host/rust_stubs.c"
 compile -std=c11 bench.o "$root/ps5/host/bench.c"
+compile -std=gnu11 thread_layout.o "$root/ps5/host/thread_layout.c" # (sys/cpuset.h takes the BSD types)
 compile -std=c11 libc_gaps.o "$root/ps5/host/libc_gaps.c"
 compile -std=gnu11 crash.o "$root/ps5/host/crash.c"
 compile -std=gnu11 rust_abi.o "$root/ps5/host/rust_abi.c" # (sys/event.h takes the BSD types)

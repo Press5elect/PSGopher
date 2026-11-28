@@ -172,6 +172,10 @@
   "label": "written",
   "choices": "written"
  },
+ "thread_layout": {
+  "label": "written",
+  "choices": "written"
+ },
  "wave32": {
   "label": "written",
   "choices": "written"

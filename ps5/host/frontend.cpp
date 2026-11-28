@@ -1872,6 +1872,9 @@ void Frontend::bench(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f
 		s.rows.push_back(title_row("driver_thread", "Graphics Driver", "Selects whether the graphics driver records and submits its work on a separate thread. Can improve performance in some games.",
 		                           { { "Same Thread", 0 }, { "Separate Thread", 1 } },
 		                           [](TitleSettings &t) -> int64_t { return t.driverThread; }, [](TitleSettings &t, int64_t v) { t.driverThread = v != 0; }, 0));
+		s.rows.push_back(title_row("thread_layout", "Thread Layout", "Selects whether the emulation thread gets a CPU core to itself. Cores of Their Own keeps the graphics driver's thread and the title's other threads off its core, so they do not slow it down. Shared lets the console place every thread.",
+		                           { { "Shared", 0 }, { "Cores of Their Own", 1 } },
+		                           [](TitleSettings &t) -> int64_t { return t.threadLayout; }, [](TitleSettings &t, int64_t v) { t.threadLayout = v != 0; }, 0));
 		s.rows.push_back(title_row("wave32", "Compute Waves", "Selects how many shader threads the GPU runs together: 64 is the driver's default, 32 can improve performance in some games. GPU Timing shows which is faster.",
 		                           { { "64 Wide", 0 }, { "32 Wide", 1 } }, [](TitleSettings &t) -> int64_t { return t.wave32; },
 		                           [](TitleSettings &t, int64_t v) { t.wave32 = v != 0; }, 0));

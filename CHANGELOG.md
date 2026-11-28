@@ -4,6 +4,12 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
+- Added: **Thread Layout** (BENCH > Video, off): Cores of Their Own keeps the emulation thread (the
+  VR4300, the RSP and parallel-rdp's command processing) on a core of its own with the core's second
+  hardware thread empty, the graphics driver's recording thread on another core and the title's
+  other threads on the rest, as Crux2 does. PSGopher pinned no thread, so the emulation thread could
+  share its core with the driver's recording thread, which spins for work between batches (Crux2's
+  finding: a Zen 2 core running two threads splits its queues between them).
 - Added: **Pak** for each port (BENCH > Controllers, and per game): Auto (Gopher64's: a Controller Pak,
   the Transfer Pak when one is plugged in), Controller Pak, Rumble Pak or None, and **Swap pak** in the
   quick menu for player 1 (Controller Pak, Rumble Pak, Transfer Pak, as Gopher64's hotkey does, with its

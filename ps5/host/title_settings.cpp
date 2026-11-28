@@ -79,6 +79,8 @@ void TitleSettings::load()
 			/* "now" (compiled when first needed) is no longer offered: the game waited for each compile and
 			   froze at scene changes (console, 2026-11-26); it is read as "1" */
 			shaderCompile = !strcmp(value, "4") ? "4" : "1";
+		else if (!strcmp(key, "thread_layout"))
+			threadLayout = !strcmp(value, "on");
 		else if (!strcmp(key, "driver_thread"))
 			driverThread = !strcmp(value, "on");
 		else if (!strcmp(key, "gpu_timing"))
@@ -304,9 +306,12 @@ bool TitleSettings::save() const
 		snprintf(text + used, sizeof(text) - used,
 		         "# pak_1 .. pak_4: the pak in each port's controller at the start: auto (Gopher64's: a Controller Pak, a Transfer\n"
 		         "# Pak with a Game Boy ROM), controller, rumble or none; the quick menu's Swap Pak changes player 1's\n"
-		         "pak_1 = %s\npak_2 = %s\npak_3 = %s\npak_4 = %s\n",
+		         "pak_1 = %s\npak_2 = %s\npak_3 = %s\npak_4 = %s\n"
+		         "# thread_layout: on keeps the emulation thread on a core of its own (its second hardware thread empty), the\n"
+		         "# graphics driver's recording thread on another, and the rest on the others (Crux2's layout)\n"
+		         "thread_layout = %s\n",
 		         kPakWords[std::clamp(pak[0], 0, 3)], kPakWords[std::clamp(pak[1], 0, 3)], kPakWords[std::clamp(pak[2], 0, 3)],
-		         kPakWords[std::clamp(pak[3], 0, 3)]);
+		         kPakWords[std::clamp(pak[3], 0, 3)], threadLayout ? "on" : "off");
 	}
 	{
 		static const char *const kSharpeningWords[] = { "off", "low", "medium", "high" };
@@ -489,6 +494,7 @@ void TitleSettings::applyHdr() const
 		setenv("PARALLEL_RDP_BENCH", "2", 1);
 	else
 		unsetenv("PARALLEL_RDP_BENCH");
+	setenv("PSGOPHER_THREAD_LAYOUT", threadLayout ? "on" : "off", 1);
 	if (driverThread)
 		setenv("RADV_THREADED_RECORDING", "1", 1);
 	else

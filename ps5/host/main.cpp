@@ -40,6 +40,8 @@
 #include "ps5_vfs.h"
 
 extern "C" {
+void psgopher_layout_begin(bool on);
+void psgopher_layout_end(void);
 #include "bench.h"
 #include "sandbox.h"
 #include "platform.h"
@@ -387,9 +389,11 @@ static int play(const std::string &chosen_rom, int load_state = -1)
        psgopher_setting_get("emulation.overclock") == 1 ? (std::string("on at ") + (getenv("PSGOPHER_OVERCLOCK_HZ") ? getenv("PSGOPHER_OVERCLOCK_HZ") : "125000000") + " Hz").c_str() : "off", psgopher_setting_get("emulation.rewind") == 1 ? "on" : "off",
        psgopher_setting_get("emulation.disable_expansion_pak") == 1 ? "off" : "on");
    psgopher_video_reset();
+   psgopher_layout_begin(getenv("PSGOPHER_THREAD_LAYOUT") && !strcmp(getenv("PSGOPHER_THREAD_LAYOUT"), "on")); /* (thread_layout.c) */
    psgopher_stall_start(); /* the freeze watchdog: logging only, with Slow moments */
    const int status = psgopher_main(argc, argv);
    psgopher_stall_stop();
+   psgopher_layout_end();
    /* a profiling build: this game's counts to /data/psgopher/pgo (the title never returns from main,
     * so the runtime's own write at exit never happens; Crux2's way), then counted afresh */
    if (__llvm_profile_write_file && __llvm_profile_set_filename) {
