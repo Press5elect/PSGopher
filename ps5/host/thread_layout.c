@@ -6,7 +6,8 @@
  * (processors 2 and 3); every other thread of the title on processors 4 to 12. A Zen 2 core running
  * two threads splits its queues between them, and the driver's recording thread spins for work
  * between batches (Crux2's finding), so sharing a core with it leaves the emulation thread half a
- * core. BENCH > Video > Thread Layout (thread_layout in psgopher.ini), off by default.
+ * core. With the RSP in parallel (rsp_parallel.rs) its worker gets processor 4 (5 left empty), and the
+ * rest is 6 to 12. BENCH > Video > Thread Layout (thread_layout in psgopher.ini), off by default.
  *
  * Threads inherit their creator's processors (FreeBSD's cpusets): the title is kept to 4-12 before
  * the game starts, so the threads the emulation thread starts while the game sets up (parallel-rdp's,
@@ -31,9 +32,11 @@ void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
 #define TITLE_MASK 0x1FFFull
 #define EMULATION_MASK 0x1ull
 #define DRIVER_MASK 0xCull
-#define REST_MASK (TITLE_MASK & ~0xFull)
+#define RSP_MASK 0x10ull
+#define REST_MASK (TITLE_MASK & ~0x3Full)
 
 static atomic_bool layout_on;
+static atomic_int layout_generation; /* one more at each game's start: the RSP's worker places itself again */
 
 /* the set at the size the console's kernel keeps (one of sizeof(cpuset_t) can be refused with
  * ERANGE; the first 64 bits hold every processor there is): 0, or the error (Crux2's) */
@@ -66,6 +69,7 @@ static void pin_calling_thread(uint64_t mask, const char *what)
 /* before the game starts (main.cpp): every thread of the title to 4-12, or back to all of them */
 void psgopher_layout_begin(bool on)
 {
+   atomic_fetch_add(&layout_generation, 1);
    atomic_store(&layout_on, on);
    if (!on)
       return;
@@ -73,7 +77,8 @@ void psgopher_layout_begin(bool on)
    if (error)
       say("threads: the title could not be kept to processors 0x%llx (errno %d): no thread layout", (unsigned long long)REST_MASK, error);
    else
-      say("threads: layout on: the emulation thread on processor 0 from its first VI (1 left empty), the driver's recording thread on 2-3, the rest on 4-12");
+      say("threads: layout on: the emulation thread on processor 0 from its first VI (1 left empty), the driver's recording thread on 2-3, "
+          "the RSP's worker on 4 (5 left empty), the rest on 6-12");
    if (error)
       atomic_store(&layout_on, false);
 }
@@ -102,4 +107,19 @@ void ps5_title_thread_named(const char *name)
    say("driver thread started: %s", name ? name : "(unnamed)");
    if (atomic_load(&layout_on) && name && strcmp(name, "RADV recorder") == 0)
       pin_calling_thread(DRIVER_MASK, "the driver's recording thread");
+}
+
+/* the RSP's worker before each task (Gopher64's rsp_parallel.rs, with the RSP in parallel): the
+ * worker lives across games, the layout is each game's, so it places itself once a game */
+void psgopher_layout_rsp_thread(void)
+{
+   static int placed = -1; /* (the worker's own: one thread calls this) */
+   const int generation = atomic_load(&layout_generation);
+   if (generation == placed)
+      return;
+   placed = generation;
+   if (atomic_load(&layout_on))
+      pin_calling_thread(RSP_MASK, "the RSP's worker");
+   else if (set_affinity(CPU_WHICH_TID, TITLE_MASK) == 0)
+      say("threads: the RSP's worker on any processor");
 }

@@ -4,6 +4,15 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
+- Added: **RSP** (BENCH > Emulation, and per game): Original (Gopher64's, the default: the RSP in
+  bursts between the VR4300's events, on the emulation thread) or Parallel: each RSP task runs whole
+  on a second core while the VR4300 goes on, its DMAs at once, the RDP command lists it starts copied
+  and drawn on the emulation thread when the task is collected, the task's end at its start plus its
+  RSP and DMA time. A run is the same every time; it is not Gopher64's timing, so a game can play
+  differently. In the lockstep harness, emulation took 26% less host time in `NQ2E`'s heaviest probe
+  (10.9 to 8.0 ms a VI), 14% in another, 8% in another game from boot, with the frames and sound
+  alike (the same number of frame changes within 1%, the same loudness); a task that waits on the
+  VR4300 is finished in Gopher64's bursts. Under Thread Layout its worker has processor 4 (5 empty).
 - Added: **Compare Thread Layouts** on a probe (the board's probe list, R1): the probe runs six times
   with the speed limiter off, Thread Layout Shared and Cores of Their Own in turn, with the game's
   own settings, and the board shows each layout's speed (each run's `benchmark window` line in the

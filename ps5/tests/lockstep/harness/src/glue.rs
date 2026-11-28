@@ -108,6 +108,36 @@ pub fn snapshot(d: &Device, kind: Kind, vi: u64, task: u64) -> Snapshot {
     }
 }
 
+// LOCKSTEP_OUTPUTS=FILE: what the game puts out at each VI (the framebuffer shown, the AI's
+// buffer and a hash of its samples), to compare runs whose timing differs on purpose (PSGopher's
+// parallel RSP) by what they produce rather than state by state
+fn outputs(d: &Device, vi: u64) {
+    thread_local! {
+        static OUT: std::cell::RefCell<Option<std::io::BufWriter<std::fs::File>>> = const { std::cell::RefCell::new(None) };
+    }
+    let Some(path) = std::env::var_os("LOCKSTEP_OUTPUTS") else { return };
+    OUT.with(|o| {
+        use std::io::Write;
+        let mut o = o.borrow_mut();
+        if o.is_none() {
+            *o = Some(std::io::BufWriter::new(std::fs::File::create(&path).unwrap()));
+        }
+        let (addr, len) = ((d.ai.regs[0] & 0xFF_FFF8) as usize, (d.ai.regs[1] & 0x3_FFF8) as usize);
+        let hash = d.rdram.mem.get(addr..addr + len).map_or(0, |b| {
+            b.iter().fold(0xcbf29ce484222325u64, |h, x| (h ^ *x as u64).wrapping_mul(0x100000001b3))
+        });
+        // the buffer's loudness: the mean absolute 16-bit sample
+        let level = d.rdram.mem.get(addr..addr + len).map_or(0, |b| {
+            let words = b.chunks_exact(4).map(|c| u32::from_ne_bytes(c.try_into().unwrap()));
+            let sum: u64 = words.map(|w| (w as u16 as i16).unsigned_abs() as u64 + ((w >> 16) as u16 as i16).unsigned_abs() as u64).sum();
+            sum / (len as u64 / 2).max(1)
+        });
+        let w = o.as_mut().unwrap();
+        writeln!(w, "{vi} origin {:x} ai {addr:x} {len} {hash:016x} level {level}", d.vi.regs[1] & 0xFF_FFFF).unwrap();
+        w.flush().unwrap();
+    })
+}
+
 struct Run {
     tx: std::sync::mpsc::SyncSender<Snapshot>,
     vis: u64,
@@ -131,6 +161,7 @@ fn hook(d: &mut Device, point: Point) {
         }
         match point {
             Point::Vi => {
+                outputs(d, run.vi);
                 let s = snapshot(d, Kind::Vi, run.vi, run.task);
                 if let Some((at, path)) = &run.save_at
                     && *at == run.vi

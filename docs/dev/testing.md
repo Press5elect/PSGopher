@@ -34,6 +34,9 @@ ps5/tests/run-lockstep.sh compare --rom PATH --vis 600 [--rsp-every 1] [--state 
 ps5/tests/run-lockstep.sh rsp-unit [--trials 4000] [--seed 1]
 ps5/tests/run-lockstep.sh trace --core original --rom PATH --vis 300 --out A   # then diff-traces A B
 ps5/tests/run-lockstep.sh --candidate DIR ...   # another tree as the candidate (default vendor/gopher64)
+# what a run puts out, for runs whose timing differs on purpose (RSP Parallel): at each VI the
+# framebuffer shown, the AI's buffer, its hash and loudness
+PSGOPHER_RSP_PARALLEL=on LOCKSTEP_OUTPUTS=out.txt ps5/tests/run-lockstep.sh trace --core candidate --rom PATH --state FILE --vis 1200 --rsp-every 0 --out /dev/null
 ```
 
 The script builds two cores for the host with rustc 1.100 (Gopher64's toolchain file) at x86-64-v3,

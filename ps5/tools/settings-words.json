@@ -54,6 +54,10 @@
   "label": "written",
   "choices": "written"
  },
+ "rsp_parallel": {
+  "label": "written",
+  "choices": "written"
+ },
  "pak_1": {
   "label": "written",
   "choices": "written"

@@ -126,6 +126,8 @@ void TitleSettings::load()
 			viTiming = !strcmp(value, "compatible") ? 1 : 0;
 		else if (!strncmp(key, "pak_", 4) && key[4] >= '1' && key[4] <= '4' && !key[5])
 			pak[key[4] - '1'] = !strcmp(value, "controller") ? 1 : !strcmp(value, "rumble") ? 2 : !strcmp(value, "none") ? 3 : 0;
+		else if (!strcmp(key, "rsp_parallel"))
+			rspParallel = !strcmp(value, "parallel") ? 1 : 0;
 		else if (!strcmp(key, "idle_thread"))
 			idleThread = !strcmp(value, "skip") ? 1 : 0;
 		else if (!strcmp(key, "cpu_timing"))
@@ -309,9 +311,12 @@ bool TitleSettings::save() const
 		         "pak_1 = %s\npak_2 = %s\npak_3 = %s\npak_4 = %s\n"
 		         "# thread_layout: on keeps the emulation thread on a core of its own (its second hardware thread empty), the\n"
 		         "# graphics driver's recording thread on another, and the rest on the others (Crux2's layout)\n"
-		         "thread_layout = %s\n",
+		         "thread_layout = %s\n"
+		         "# rsp_parallel: original (Gopher64's: the RSP in bursts between the VR4300's events, on the emulation thread)\n"
+		         "# or parallel (each RSP task on a second core while the VR4300 goes on; its timing is not Gopher64's)\n"
+		         "rsp_parallel = %s\n",
 		         kPakWords[std::clamp(pak[0], 0, 3)], kPakWords[std::clamp(pak[1], 0, 3)], kPakWords[std::clamp(pak[2], 0, 3)],
-		         kPakWords[std::clamp(pak[3], 0, 3)], threadLayout ? "on" : "off");
+		         kPakWords[std::clamp(pak[3], 0, 3)], threadLayout ? "on" : "off", rspParallel ? "parallel" : "original");
 	}
 	{
 		static const char *const kSharpeningWords[] = { "off", "low", "medium", "high" };
@@ -374,6 +379,7 @@ const Field kFields[] = {
 	{ "vi_timing", [](const TitleSettings &t) -> int64_t { return t.viTiming; }, [](TitleSettings &t, int64_t v) { t.viTiming = v ? 1 : 0; } },
 	{ "cpu_timing", [](const TitleSettings &t) -> int64_t { return t.cpuTiming; }, [](TitleSettings &t, int64_t v) { t.cpuTiming = v ? 1 : 0; } },
 	{ "idle_thread", [](const TitleSettings &t) -> int64_t { return t.idleThread; }, [](TitleSettings &t, int64_t v) { t.idleThread = v ? 1 : 0; } },
+	{ "rsp_parallel", [](const TitleSettings &t) -> int64_t { return t.rspParallel; }, [](TitleSettings &t, int64_t v) { t.rspParallel = v ? 1 : 0; } },
 	{ "pak_1", [](const TitleSettings &t) -> int64_t { return t.pak[0]; }, [](TitleSettings &t, int64_t v) { t.pak[0] = (int)std::clamp<int64_t>(v, 0, 3); } },
 	{ "pak_2", [](const TitleSettings &t) -> int64_t { return t.pak[1]; }, [](TitleSettings &t, int64_t v) { t.pak[1] = (int)std::clamp<int64_t>(v, 0, 3); } },
 	{ "pak_3", [](const TitleSettings &t) -> int64_t { return t.pak[2]; }, [](TitleSettings &t, int64_t v) { t.pak[2] = (int)std::clamp<int64_t>(v, 0, 3); } },
@@ -478,6 +484,10 @@ void TitleSettings::applyHdr() const
 	setenv("PSGOPHER_VI_TIMING", viTiming ? "compatible" : "accurate", 1);
 	/* an idle thread's yield loop: read when the game's CPU starts (cpu.rs) */
 	setenv("PSGOPHER_IDLE_YIELD", idleThread ? "skip" : "run", 1);
+	/* the RSP's tasks: read when the game's RSP starts (rsp_parallel.rs) */
+	setenv("PSGOPHER_RSP_PARALLEL", rspParallel ? "on" : "off", 1);
+	say("rsp: %s", rspParallel ? "parallel (each task on a second core while the VR4300 goes on)"
+	                           : "original (Gopher64's bursts on the emulation thread)");
 	/* each port's pak at the start: read when the PIF starts (pif.rs) */
 	{
 		static const char *const kPakWords[] = { "auto", "controller", "rumble", "none" };

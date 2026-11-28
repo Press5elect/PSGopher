@@ -386,6 +386,12 @@ pub mod video {
     }
     pub fn check_rdram_read(_address: u32, _length: u32) {}
     pub fn check_rdram_write(_address: u32, _length: u32) {}
+    // (PSGopher's RSP on a second core: rsp_parallel.rs)
+    pub fn process_rdp_words(now: u64, words: &[u32]) -> u64 {
+        super::rdp_model::process_words(now, words)
+    }
+    pub fn check_rdram_worker(_address: u32, _length: u32, _write: bool) {}
+    pub fn submit_rdp_pending() {}
     pub fn onscreen_message(message: &str, _milliseconds: MESSAGE_LENGTH) {
         if std::env::var_os("LOCKSTEP_VERBOSE").is_some() {
             eprintln!("lockstep: core message: {message}");
@@ -542,7 +548,7 @@ mod rdp_model {
     }
 
     fn process(st: &mut State, now: u64) -> u64 {
-        let mut interrupt_timer = 0;
+        let interrupt_timer = 0;
         if st.busy_until < now {
             st.busy_until = now;
         }
@@ -593,6 +599,12 @@ mod rdp_model {
             }
         }
 
+        run_fetched(st, now)
+    }
+
+    // (the command loop, for the registers' commands and for a task's copied words: rsp_parallel.rs)
+    fn run_fetched(st: &mut State, now: u64) -> u64 {
+        let mut interrupt_timer = 0;
         while st.cmd_cur - st.cmd_ptr < 0 {
             let at = 2 * st.cmd_cur as usize;
             let (w1, w2) = (st.cmd_data[at], st.cmd_data[at + 1]);
@@ -668,6 +680,26 @@ mod rdp_model {
             st.dpc.add(device::rdp::DPC_CURRENT_REG).write(e);
         }
         interrupt_timer
+    }
+
+    pub fn process_words(now: u64, words: &[u32]) -> u64 {
+        STATE.with(|s| {
+            let mut guard = s.borrow_mut();
+            let st = guard.as_mut().expect("rdp model not initialised");
+            if st.busy_until < now {
+                st.busy_until = now;
+            }
+            let length = (words.len() / 2) as i64;
+            if length <= 0 || (st.cmd_ptr + length) & !(0x0003_FFFF >> 3) != 0 {
+                return 0;
+            }
+            for pair in words.chunks_exact(2) {
+                st.cmd_data[2 * st.cmd_ptr as usize] = pair[0];
+                st.cmd_data[2 * st.cmd_ptr as usize + 1] = pair[1];
+                st.cmd_ptr += 1;
+            }
+            run_fetched(st, now)
+        })
     }
 }
 

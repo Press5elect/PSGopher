@@ -50,7 +50,7 @@ index cdbc25b..e56a765 100644
  inherits = "release"
  debug = true
 diff --git a/build.rs b/build.rs
-index d4bd4a1..4b19cd4 100644
+index d4bd4a1..082beb0 100644
 --- a/build.rs
 +++ b/build.rs
 @@ -1,4 +1,22 @@
@@ -104,8 +104,13 @@ index d4bd4a1..4b19cd4 100644
      volk_build.flag(opt_flag);
      rdp_build.flag(opt_flag);
      simd_build.flag(opt_flag);
-@@ -213,6 +231,7 @@ fn main() {
+@@ -211,8 +229,12 @@ fn main() {
+         .allowlist_function("rdp_onscreen_message")
+         .allowlist_function("rdp_check_callback")
          .allowlist_function("rdp_check_rdram")
++        .allowlist_function("rdp_process_words")
++        .allowlist_function("rdp_check_rdram_worker")
++        .allowlist_function("rdp_submit_pending")
          .allowlist_function("rdp_state_size")
          .allowlist_function("rdp_save_state")
 +        .allowlist_function("rdp_probe_picture")
@@ -113,7 +118,7 @@ index d4bd4a1..4b19cd4 100644
          .allowlist_function("rdp_idle")
          .allowlist_function("rdp_set_fps")
 diff --git a/parallel-rdp/interface.cpp b/parallel-rdp/interface.cpp
-index b741e0d..a7d5a90 100644
+index b741e0d..3c46851 100644
 --- a/parallel-rdp/interface.cpp
 +++ b/parallel-rdp/interface.cpp
 @@ -20,6 +20,118 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
@@ -1330,20 +1335,62 @@ index b741e0d..a7d5a90 100644
  }
  
  static uint64_t rdp_pixel_clocks(uint64_t pixels) {
-@@ -1076,6 +2082,12 @@ void rdp_translate_busy_until(uint64_t old_count, uint64_t new_count) {
+@@ -1075,51 +2081,10 @@ void rdp_translate_busy_until(uint64_t old_count, uint64_t new_count) {
+   rdp_device.busy_until = new_count + remaining;
  }
  
- uint64_t rdp_process_commands(uint64_t now) {
-+#ifdef PSGOPHER
-+  // a batch of commands, timed whole (part 0: once a call, not once a command, benchmark analysis M8;
-+  // the syncs inside it are part 1, the summary takes them out)
-+  PsgopherRdpTime rdp_time;
-+  PsgopherRdpPart rdp_part(0);
-+#endif
+-uint64_t rdp_process_commands(uint64_t now) {
++// the commands fetched into cmd_data, processed (rdp_process_commands, and PSGopher's
++// rdp_process_words for a list a task on the RSP's worker copied)
++static uint64_t rdp_run_fetched(uint64_t now) {
    uint64_t interrupt_timer = 0;
- 
-   // the RDP starts on this batch once it has finished any earlier work
-@@ -1137,7 +2149,7 @@ uint64_t rdp_process_commands(uint64_t now) {
+-
+-  // the RDP starts on this batch once it has finished any earlier work
+-  if (rdp_device.busy_until < now)
+-    rdp_device.busy_until = now;
+-
+-  const uint32_t DP_CURRENT = *gfx_info.DPC_CURRENT_REG & 0x00FFFFF8;
+-  const uint32_t DP_END = *gfx_info.DPC_END_REG & 0x00FFFFF8;
+-
+-  int length = DP_END - DP_CURRENT;
+-  if (length <= 0)
+-    return interrupt_timer;
+-
+-  length = unsigned(length) >> 3;
+-  if ((rdp_device.cmd_ptr + length) & ~(0x0003FFFF >> 3))
+-    return interrupt_timer;
+-
+-  uint32_t offset = DP_CURRENT;
+-  if (*gfx_info.DPC_STATUS_REG & DP_STATUS_XBUS_DMA) {
+-    do {
+-      offset &= 0xFF8;
+-      rdp_device.cmd_data[2 * rdp_device.cmd_ptr + 0] = SDL_Swap32BE(
+-          *reinterpret_cast<const uint32_t *>(gfx_info.DMEM + offset));
+-      rdp_device.cmd_data[2 * rdp_device.cmd_ptr + 1] = SDL_Swap32BE(
+-          *reinterpret_cast<const uint32_t *>(gfx_info.DMEM + offset + 4));
+-      offset += sizeof(uint64_t);
+-      rdp_device.cmd_ptr++;
+-    } while (--length > 0);
+-  } else {
+-    if (DP_END > 0x7ffffff || DP_CURRENT > 0x7ffffff) {
+-      return interrupt_timer;
+-    } else {
+-      do {
+-        offset &= (gfx_info.RDRAM_SIZE - 1) & ~uint32_t(7);
+-        rdp_device.cmd_data[2 * rdp_device.cmd_ptr + 0] =
+-            *reinterpret_cast<const uint32_t *>(gfx_info.RDRAM + offset);
+-        rdp_device.cmd_data[2 * rdp_device.cmd_ptr + 1] =
+-            *reinterpret_cast<const uint32_t *>(gfx_info.RDRAM + offset + 4);
+-        offset += sizeof(uint64_t);
+-        rdp_device.cmd_ptr++;
+-      } while (--length > 0);
+-    }
+-  }
+-
+   while (rdp_device.cmd_cur - rdp_device.cmd_ptr < 0) {
+     uint32_t w1 = rdp_device.cmd_data[2 * rdp_device.cmd_cur];
+     uint32_t w2 = rdp_device.cmd_data[2 * rdp_device.cmd_cur + 1];
+@@ -1137,7 +2102,7 @@ uint64_t rdp_process_commands(uint64_t now) {
                                   &rdp_device.cmd_data[2 * rdp_device.cmd_cur]);
  
      if (command >= 0x26 && command <= 0x29) { // Sync{Load,Pipe,Tile,Full}
@@ -1352,7 +1399,7 @@ index b741e0d..a7d5a90 100644
      } else if (command >= 0x08 && command <= 0x0F) {
        rdp_add_busy(RDP_PRIMITIVE_SETUP_CLOCKS +
                     rdp_pixel_clocks(rdp_triangle_pixels(
-@@ -1205,7 +2217,19 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1205,7 +2170,19 @@ uint64_t rdp_process_commands(uint64_t now) {
        break;
      case RDP::Op::SetTextureImage:
        rdp_device.frame_buffer_info.texture_pixel_size = (w1 >> 19) & 0x3;
@@ -1360,19 +1407,19 @@ index b741e0d..a7d5a90 100644
 +      if (rdp_threaded)
 +        rdp_texture_image = {w2 & 0x00ffffffu, (w1 & 0x3ffu) + 1, (w1 >> 19) & 3u};
 +#endif
-       break;
++      break;
 +#ifdef PSGOPHER
 +    case RDP::Op::LoadTLut:
 +    case RDP::Op::LoadTile:
 +    case RDP::Op::LoadBlock:
 +      if (rdp_threaded)
 +        mark_texture_load(RDP::Op(command), w1, w2);
-+      break;
+       break;
 +#endif
      case RDP::Op::SetScissor: {
        uint32_t upper_left_x = ((w1 >> 12) & 0xFFF) >> 2;
        uint32_t upper_left_y = (w1 & 0xFFF) >> 2;
-@@ -1233,8 +2257,12 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1233,8 +2210,12 @@ uint64_t rdp_process_commands(uint64_t now) {
        rdp_device.frame_buffer_info.depth_update =
            depth_allowed && (w2 & (1u << 5));
      } break;
@@ -1386,7 +1433,112 @@ index b741e0d..a7d5a90 100644
        // SyncFull itself adds RDP_SYNC_CLOCKS, so busy_until > now here
        interrupt_timer = rdp_device.busy_until - now;
        break;
-@@ -1264,7 +2292,21 @@ static void rdp_set_fps_callback(void *userdata) {
+@@ -1252,6 +2233,104 @@ uint64_t rdp_process_commands(uint64_t now) {
+   return interrupt_timer;
+ }
+ 
++uint64_t rdp_process_commands(uint64_t now) {
++#ifdef PSGOPHER
++  // a batch of commands, timed whole (part 0: once a call, not once a command, benchmark analysis M8;
++  // the syncs inside it are part 1, the summary takes them out)
++  PsgopherRdpTime rdp_time;
++  PsgopherRdpPart rdp_part(0);
++#endif
++  const uint64_t interrupt_timer = 0;
++
++  // the RDP starts on this batch once it has finished any earlier work
++  if (rdp_device.busy_until < now)
++    rdp_device.busy_until = now;
++
++  const uint32_t DP_CURRENT = *gfx_info.DPC_CURRENT_REG & 0x00FFFFF8;
++  const uint32_t DP_END = *gfx_info.DPC_END_REG & 0x00FFFFF8;
++
++  int length = DP_END - DP_CURRENT;
++  if (length <= 0)
++    return interrupt_timer;
++
++  length = unsigned(length) >> 3;
++  if ((rdp_device.cmd_ptr + length) & ~(0x0003FFFF >> 3))
++    return interrupt_timer;
++
++  uint32_t offset = DP_CURRENT;
++  if (*gfx_info.DPC_STATUS_REG & DP_STATUS_XBUS_DMA) {
++    do {
++      offset &= 0xFF8;
++      rdp_device.cmd_data[2 * rdp_device.cmd_ptr + 0] = SDL_Swap32BE(
++          *reinterpret_cast<const uint32_t *>(gfx_info.DMEM + offset));
++      rdp_device.cmd_data[2 * rdp_device.cmd_ptr + 1] = SDL_Swap32BE(
++          *reinterpret_cast<const uint32_t *>(gfx_info.DMEM + offset + 4));
++      offset += sizeof(uint64_t);
++      rdp_device.cmd_ptr++;
++    } while (--length > 0);
++  } else {
++    if (DP_END > 0x7ffffff || DP_CURRENT > 0x7ffffff) {
++      return interrupt_timer;
++    } else {
++      do {
++        offset &= (gfx_info.RDRAM_SIZE - 1) & ~uint32_t(7);
++        rdp_device.cmd_data[2 * rdp_device.cmd_ptr + 0] =
++            *reinterpret_cast<const uint32_t *>(gfx_info.RDRAM + offset);
++        rdp_device.cmd_data[2 * rdp_device.cmd_ptr + 1] =
++            *reinterpret_cast<const uint32_t *>(gfx_info.RDRAM + offset + 4);
++        offset += sizeof(uint64_t);
++        rdp_device.cmd_ptr++;
++      } while (--length > 0);
++    }
++  }
++
++  return rdp_run_fetched(now);
++}
++
++#ifdef PSGOPHER
++// A command list a task on the RSP's worker copied when it started it (Gopher64's rdp.rs,
++// rsp_parallel.rs), processed on this thread as rdp_process_commands processes the registers'
++uint64_t rdp_process_words(uint64_t now, const uint32_t *words, uint32_t count) {
++  PsgopherRdpTime rdp_time;
++  PsgopherRdpPart rdp_part(0);
++  if (rdp_device.busy_until < now)
++    rdp_device.busy_until = now;
++  int length = int(count / 2);
++  if (length <= 0)
++    return 0;
++  if ((rdp_device.cmd_ptr + length) & ~(0x0003FFFF >> 3))
++    return 0;
++  for (int i = 0; i < length; i++) {
++    rdp_device.cmd_data[2 * rdp_device.cmd_ptr + 0] = words[2 * i];
++    rdp_device.cmd_data[2 * rdp_device.cmd_ptr + 1] = words[2 * i + 1];
++    rdp_device.cmd_ptr++;
++  }
++  return rdp_run_fetched(now);
++}
++
++// The RSP's worker's RDRAM check before a DMA (rdp_check_rdram's, from the other thread): it only
++// reads the completed timeline (atomic) and the tracker, which nothing changes while a task runs
++// (its command lists wait for the emulation thread), and only waits: rdp_submit_pending submitted
++// everything the tracker covers when the task started.
++void rdp_check_rdram_worker(uint32_t address, uint32_t length, bool write) {
++  if (!processor)
++    return;
++  uint64_t completed = processor->get_completed_timeline();
++  if (rdram_tracker.max_stamp() <= completed)
++    return;
++  uint64_t stamp = rdram_tracker.conflict(address, length, write);
++  if (stamp <= completed)
++    return;
++  processor->wait_for_timeline(stamp);
++}
++
++// At a task's start on the RSP's worker: the commands the tracker covers, submitted
++void rdp_submit_pending(void) {
++  if (processor && rdram_tracker.max_stamp() > processor->get_timeline_value())
++    processor->signal_timeline();
++}
++#endif
++
+ static void rdp_set_fps_callback(void *userdata) {
+   FPS_DATA *data = (FPS_DATA *)userdata;
+   if (!wsi) {
+@@ -1264,7 +2343,21 @@ static void rdp_set_fps_callback(void *userdata) {
    delete data;
  }
  
@@ -1409,11 +1561,17 @@ index b741e0d..a7d5a90 100644
      FPS_DATA *data = new FPS_DATA;
      data->fps = fps;
 diff --git a/parallel-rdp/interface.hpp b/parallel-rdp/interface.hpp
-index 019469d..dab9d2d 100644
+index 019469d..0aa63b5 100644
 --- a/parallel-rdp/interface.hpp
 +++ b/parallel-rdp/interface.hpp
-@@ -66,6 +66,7 @@ void rdp_onscreen_message(const char *message, MESSAGE_LENGTH milliseconds);
+@@ -64,8 +64,13 @@ void rdp_translate_busy_until(uint64_t old_count, uint64_t new_count);
+ void rdp_idle();
+ void rdp_onscreen_message(const char *message, MESSAGE_LENGTH milliseconds);
  void rdp_check_rdram(uint32_t address, uint32_t length, bool write);
++// PSGopher: the RSP's tasks on a second core (Gopher64's rsp_parallel.rs)
++uint64_t rdp_process_words(uint64_t now, const uint32_t *words, uint32_t count);
++void rdp_check_rdram_worker(uint32_t address, uint32_t length, bool write);
++void rdp_submit_pending(void);
  size_t rdp_state_size();
  void rdp_save_state(uint8_t *state);
 +int rdp_probe_picture(const char *path);
@@ -2838,7 +2996,7 @@ index 0000000..3039335
 +    0x00000056, 0x0003003e, 0x0000004e, 0x00000057, 0x000100fd, 0x00010038,
 +};
 diff --git a/src/device.rs b/src/device.rs
-index ced2472..0f3281e 100644
+index ced2472..1a92a65 100644
 --- a/src/device.rs
 +++ b/src/device.rs
 @@ -27,6 +27,7 @@ pub mod cop1;
@@ -2849,7 +3007,15 @@ index ced2472..0f3281e 100644
  pub mod events;
  pub mod exceptions;
  pub mod fpu_instructions;
-@@ -47,12 +48,31 @@ pub mod tlb;
+@@ -40,6 +41,7 @@ pub mod rdram;
+ pub mod ri;
+ pub mod rsp_cpu;
+ pub mod rsp_interface;
++pub mod rsp_parallel;
+ pub mod rsp_su_instructions;
+ pub mod rsp_vu_instructions;
+ pub mod si;
+@@ -47,12 +49,31 @@ pub mod tlb;
  pub mod unmapped;
  pub mod vi;
  
@@ -2881,7 +3047,7 @@ index ced2472..0f3281e 100644
  ) {
      device.cpu.overclock = game_settings.overclock;
      if game_settings.disable_expansion_pak {
-@@ -63,7 +83,17 @@ pub fn run_game(
+@@ -63,7 +84,17 @@ pub fn run_game(
          device.ui.savestate.load_state = true;
      }
  
@@ -2900,7 +3066,7 @@ index ced2472..0f3281e 100644
  
      // rdram pointer is shared with parallel-rdp and retroachievements
      rdram::init(device);
-@@ -74,11 +104,8 @@ pub fn run_game(
+@@ -74,11 +105,8 @@ pub fn run_game(
  
      // must be after video init
      if let Some(netplay_config) = &netplay_config {
@@ -2914,7 +3080,7 @@ index ced2472..0f3281e 100644
          if device.netplay.is_none() {
              ui::input::close(&mut device.ui);
              ui::audio::close(&mut device.ui);
-@@ -91,7 +118,8 @@ pub fn run_game(
+@@ -91,7 +119,8 @@ pub fn run_game(
  
      // must be after video init
      let (discord_watch_tx, discord_handle) = if ra_config.enabled && device.netplay.is_none() {
@@ -2924,7 +3090,7 @@ index ced2472..0f3281e 100644
      } else {
          (None, None)
      };
-@@ -113,18 +141,16 @@ pub fn run_game(
+@@ -113,18 +142,17 @@ pub fn run_game(
      ui::storage::format_saves(device);
  
      if !retroachievements::get_hardcore() {
@@ -2938,6 +3104,7 @@ index ced2472..0f3281e 100644
  
 +    dd::start(device);
      cpu::run(device);
++    rsp_parallel::join(device); // (PSGopher: a task on the worker finished before the game ends)
  
      retroachievements::unload_game(discord_watch_tx, discord_handle);
  
@@ -2946,7 +3113,7 @@ index ced2472..0f3281e 100644
  
      if let Some(netplay) = &mut device.netplay {
          netplay::close(netplay);
-@@ -284,6 +310,8 @@ pub struct Device {
+@@ -284,6 +312,8 @@ pub struct Device {
      pub vru: controller::vru::Vru,
      pub transferpaks: [controller::transferpak::TransferPak; 4],
      pub cheats: cheats::Cheats,
@@ -2955,7 +3122,7 @@ index ced2472..0f3281e 100644
  }
  
  pub fn zero_m128i() -> __m128i {
-@@ -311,6 +339,9 @@ impl Device {
+@@ -311,6 +341,9 @@ impl Device {
              dst.clone_state_from(src);
          }
          self.cheats.clone_from(&device.cheats);
@@ -2965,7 +3132,7 @@ index ced2472..0f3281e 100644
      }
  
      pub fn new(with_ui: bool) -> Box<Device> {
-@@ -401,6 +432,8 @@ impl Device {
+@@ -401,6 +434,8 @@ impl Device {
                  }; events::EVENT_TYPE_COUNT],
                  next_event_count: u64::MAX,
                  next_event: events::EVENT_TYPE_NONE,
@@ -2974,7 +3141,7 @@ index ced2472..0f3281e 100644
              },
              pif: pif::Pif {
                  rom: [0; 1984],
-@@ -468,6 +501,7 @@ impl Device {
+@@ -468,6 +503,7 @@ impl Device {
                          func: rsp_su_instructions::reserved,
                          opcode: 0,
                          instruction_type: rsp_cpu::InstructionType::Su,
@@ -2982,7 +3149,15 @@ index ced2472..0f3281e 100644
                      }; 0x1000 / 4],
                      last_instruction_type: rsp_cpu::InstructionType::Su,
                      instruction_type: rsp_cpu::InstructionType::Su,
-@@ -571,6 +605,7 @@ impl Device {
+@@ -511,6 +547,7 @@ impl Device {
+                 last_status_value: None,
+                 run_after_dma: false,
+                 pending_status: 0,
++                task: Default::default(),
+                 fifo: [rsp_interface::RspDma {
+                     dir: rsp_interface::DmaDir::None,
+                     length: 0,
+@@ -571,6 +608,7 @@ impl Device {
                  boot: true,
                  enabled: false,
              },
@@ -8162,7 +8337,7 @@ index 0000000..2557190
 +    }
 +}
 diff --git a/src/device/events.rs b/src/device/events.rs
-index 5aba34e..8fbba13 100644
+index 5aba34e..88527aa 100644
 --- a/src/device/events.rs
 +++ b/src/device/events.rs
 @@ -17,7 +17,15 @@ pub const EVENT_TYPE_SAVE: usize = 12;
@@ -8194,7 +8369,18 @@ index 5aba34e..8fbba13 100644
          _ => dummy_event,
      }
  }
-@@ -107,3 +120,46 @@ pub fn translate_events(device: &mut device::Device, old_count: u64, new_count:
+@@ -96,6 +109,10 @@ fn set_next_event(device: &mut device::Device) {
+ }
+ 
+ pub fn translate_events(device: &mut device::Device, old_count: u64, new_count: u64) {
++    if device.rsp.task.in_flight {
++        // (PSGopher: a task on the worker keeps its start with COUNT)
++        device.rsp.task.start = new_count.wrapping_add(device.rsp.task.start.wrapping_sub(old_count));
++    }
+     for i in device.cpu.events.iter_mut() {
+         if i.enabled {
+             i.count = new_count + i.count.saturating_sub(old_count);
+@@ -107,3 +124,46 @@ pub fn translate_events(device: &mut device::Device, old_count: u64, new_count:
  pub fn dummy_event(_device: &mut device::Device) {
      panic!("dummy event")
  }
@@ -8474,6 +8660,109 @@ index e4da5cf..a3a3e82 100644
          }
      }
      if vru_enabled(device) {
+diff --git a/src/device/rdp.rs b/src/device/rdp.rs
+index bb062e5..9ca2f23 100644
+--- a/src/device/rdp.rs
++++ b/src/device/rdp.rs
+@@ -28,6 +28,9 @@ const DPC_STATUS_CBUF_READY: u32 = 1 << 7;
+ //const DPC_STATUS_DMA_BUSY: u32 = 1 << 8;
+ //const DPC_STATUS_END_VALID: u32 = 1 << 9;
+ const DPC_STATUS_START_VALID: u32 = 1 << 10;
++// PSGopher: the bits the RDP's own work sets and its DP event clears (rsp_parallel.rs keeps the
++// emulation thread's when it takes a task's registers back)
++pub const DPC_STATUS_BUSY_BITS: u32 = DPC_STATUS_START_GCLK | DPC_STATUS_PIPE_BUSY | DPC_STATUS_CMD_BUSY;
+ /* DPC status - write */
+ const DPC_CLR_XBUS_DMEM_DMA: u32 = 1 << 0;
+ const DPC_SET_XBUS_DMEM_DMA: u32 = 1 << 1;
+@@ -53,6 +56,7 @@ pub fn read_regs_dpc(
+     address: u64,
+     _access_size: device::memory::AccessSize,
+ ) -> u32 {
++    device::rsp_parallel::join(device); // (PSGopher: a task on the worker collected first)
+     if !device.rsp.cpu.running {
+         device::cop0::add_cycles(device, 20);
+     }
+@@ -79,6 +83,7 @@ pub fn read_regs_dpc(
+ }
+ 
+ pub fn write_regs_dpc(device: &mut device::Device, address: u64, value: u32, mask: u32) {
++    device::rsp_parallel::join(device); // (PSGopher)
+     let reg = (address & 0xFFFF) >> 2;
+     match reg as usize {
+         DPC_CURRENT_REG | DPC_CLOCK_REG | DPC_BUFBUSY_REG | DPC_PIPEBUSY_REG | DPC_TMEM_REG => {}
+@@ -103,7 +108,9 @@ pub fn write_regs_dpc(device: &mut device::Device, address: u64, value: u32, mas
+                 device.rdp.regs_dpc[DPC_CURRENT_REG] = device.rdp.regs_dpc[DPC_START_REG];
+                 device.rdp.regs_dpc[DPC_STATUS_REG] &= !DPC_STATUS_START_VALID
+             }
+-            if device.rdp.regs_dpc[DPC_STATUS_REG] & DPC_STATUS_FREEZE == 0 {
++            if device.rsp.task.on {
++                worker_list(device) // (PSGopher: a task on the worker)
++            } else if device.rdp.regs_dpc[DPC_STATUS_REG] & DPC_STATUS_FREEZE == 0 {
+                 run_rdp(device)
+             } else {
+                 device.rdp.wait_frozen = true;
+@@ -132,6 +139,53 @@ fn run_rdp(device: &mut device::Device) {
+     }
+ }
+ 
++// PSGopher: a command list started by a task on the worker (rsp_parallel.rs): its words copied now
++// (from DMEM over the XBUS, or from RDRAM, as rdp_process_commands reads them), the list taken as
++// consumed at once (the RDP Instant's view), handed to parallel-rdp when the task is collected. A
++// frozen RDP hands the task back to the emulation thread.
++fn worker_list(device: &mut device::Device) {
++    if device.rdp.regs_dpc[DPC_STATUS_REG] & DPC_STATUS_FREEZE != 0 {
++        device.rsp.task.bail = true;
++        device.rsp.cpu.sync_point = true;
++        return;
++    }
++    let current = device.rdp.regs_dpc[DPC_CURRENT_REG] & 0x00FFFFF8;
++    let end = device.rdp.regs_dpc[DPC_END_REG] & 0x00FFFFF8;
++    if end > current {
++        let mut words = Vec::with_capacity(((end - current) / 4) as usize);
++        let mut offset = current;
++        let xbus = device.rdp.regs_dpc[DPC_STATUS_REG] & DPC_STATUS_XBUS_DMEM_DMA != 0;
++        while offset < end {
++            if xbus {
++                let o = (offset & 0xFF8) as usize;
++                words.push(u32::from_be_bytes(device.rsp.mem[o..o + 4].try_into().unwrap()));
++                words.push(u32::from_be_bytes(device.rsp.mem[o + 4..o + 8].try_into().unwrap()));
++            } else {
++                let o = (offset as usize) & (device.rdram.mem.len() - 1) & !7;
++                words.push(u32::from_ne_bytes(device.rdram.mem[o..o + 4].try_into().unwrap()));
++                words.push(u32::from_ne_bytes(device.rdram.mem[o + 4..o + 8].try_into().unwrap()));
++            }
++            offset += 8;
++        }
++        let at = device.rsp.task.cycles + device::rsp_cpu::elapsed_cpu_cycles(device);
++        device.rsp.task.lists.push(device::rsp_parallel::RdpList { at, words });
++    }
++    device.rdp.regs_dpc[DPC_START_REG] = device.rdp.regs_dpc[DPC_END_REG];
++    device.rdp.regs_dpc[DPC_CURRENT_REG] = device.rdp.regs_dpc[DPC_END_REG];
++}
++
++// PSGopher: a task's command list on the emulation thread (rsp_parallel::join), as run_rdp, at `now`
++pub fn run_rdp_words(device: &mut device::Device, now: u64, words: &[u32]) {
++    let timer = ui::video::process_rdp_words(now, words);
++    device.rdp.regs_dpc[DPC_STATUS_REG] |= DPC_STATUS_START_GCLK | DPC_STATUS_PIPE_BUSY;
++    device.rdp.regs_dpc[DPC_PIPEBUSY_REG] = 0xFFFFFF;
++    if timer != 0 {
++        device.rdp.regs_dpc[DPC_STATUS_REG] |= DPC_STATUS_CMD_BUSY;
++        let count = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
++        device::events::create_event_at(device, device::events::EVENT_TYPE_DP, (now + timer).max(count))
++    }
++}
++
+ // keep the RDP's busy_until relative to COUNT when the CPU rewrites COUNT
+ pub fn translate_busy_until(old_count: u64, new_count: u64) {
+     ui::video::translate_rdp_busy_until(old_count, new_count)
+@@ -142,6 +196,7 @@ pub fn read_regs_dps(
+     address: u64,
+     _access_size: device::memory::AccessSize,
+ ) -> u32 {
++    device::rsp_parallel::join(device); // (PSGopher)
+     device::cop0::add_cycles(device, 20);
+     device.rdp.regs_dps[((address & 0xFFFF) >> 2) as usize]
+ }
 diff --git a/src/device/rdram.rs b/src/device/rdram.rs
 index e8f6740..7578876 100644
 --- a/src/device/rdram.rs
@@ -8705,12 +8994,205 @@ index 7581053..d33f3f6 100644
  }
  
 diff --git a/src/device/rsp_interface.rs b/src/device/rsp_interface.rs
-index 2823aef..f1efe13 100644
+index 2823aef..29917f3 100644
 --- a/src/device/rsp_interface.rs
 +++ b/src/device/rsp_interface.rs
-@@ -509,7 +509,13 @@ fn do_task(device: &mut device::Device) {
+@@ -6,7 +6,7 @@ const SP_DRAM_ADDR_REG: usize = 1;
+ const SP_RD_LEN_REG: usize = 2;
+ const SP_WR_LEN_REG: usize = 3;
+ pub const SP_STATUS_REG: usize = 4;
+-const SP_DMA_FULL_REG: usize = 5;
++pub const SP_DMA_FULL_REG: usize = 5;
+ const SP_DMA_BUSY_REG: usize = 6;
+ pub const SP_SEMAPHORE_REG: usize = 7;
+ pub const SP_REGS_COUNT: usize = 8;
+@@ -21,7 +21,7 @@ const SP_STATUS_BROKE: u32 = 1 << 1;
+ const SP_STATUS_DMA_BUSY: u32 = 1 << 2;
+ const SP_STATUS_DMA_FULL: u32 = 1 << 3;
+ //const SP_STATUS_IO_FULL: u32 = 1 << 4;
+-const SP_STATUS_SSTEP: u32 = 1 << 5;
++pub const SP_STATUS_SSTEP: u32 = 1 << 5;
+ const SP_STATUS_INTR_BREAK: u32 = 1 << 6;
+ const SP_STATUS_SIG0: u32 = 1 << 7;
+ const SP_STATUS_SIG1: u32 = 1 << 8;
+@@ -87,6 +87,9 @@ pub struct Rsp {
+     pub last_status_value: Option<u32>,
+     pub run_after_dma: bool,
+     pub pending_status: u32,
++    // PSGopher: the RSP's task on a second core (rsp_parallel.rs)
++    #[serde(skip)]
++    pub task: device::rsp_parallel::Task,
+ }
+ 
+ pub fn read_mem_fast(
+@@ -107,6 +110,7 @@ pub fn read_mem(
+     address: u64,
+     access_size: device::memory::AccessSize,
+ ) -> u32 {
++    device::rsp_parallel::join(device); // (PSGopher: a task on the worker collected first)
+     // CPU access to DMEM/IMEM goes through the RCP bus (n64-systembench: SP DMEM IO R)
+     device::cop0::add_cycles(
+         device,
+@@ -127,6 +131,7 @@ pub fn read_mem(
+ }
+ 
+ pub fn write_mem(device: &mut device::Device, address: u64, value: u32, _mask: u32) {
++    device::rsp_parallel::join(device); // (PSGopher)
+     let masked_address = address as usize & RSP_MEM_MASK;
+     let mut data = u32::from_be_bytes(
+         device.rsp.mem[masked_address..masked_address + 4]
+@@ -157,9 +162,14 @@ fn do_dma(device: &mut device::Device, dma: RspDma) {
+     let offset = dma.memaddr & 0x1000;
+ 
+     let dram_length = count * (length + skip) - skip;
++    let worker = device.rsp.task.on; // (PSGopher: rsp_parallel.rs)
+     if dma.dir == DmaDir::Read {
+         // SP read DMA: DMEM/IMEM -> RDRAM
+-        ui::video::check_rdram_write(dram_addr, dram_length);
++        if worker {
++            ui::video::check_rdram_worker(dram_addr, dram_length, true)
++        } else {
++            ui::video::check_rdram_write(dram_addr, dram_length);
++        }
+         let mut j = 0;
+         while j < count {
+             let mut i = 0;
+@@ -184,7 +194,11 @@ fn do_dma(device: &mut device::Device, dma: RspDma) {
+             j += 1;
+         }
+     } else {
+-        ui::video::check_rdram_read(dram_addr, dram_length);
++        if worker {
++            ui::video::check_rdram_worker(dram_addr, dram_length, false)
++        } else {
++            ui::video::check_rdram_read(dram_addr, dram_length);
++        }
+         let mut j = 0;
+         while j < count {
+             let mut i = 0;
+@@ -220,6 +234,11 @@ fn do_dma(device: &mut device::Device, dma: RspDma) {
+     device.rsp.regs[SP_RD_LEN_REG] = 0xff8;
+     device.rsp.regs[SP_WR_LEN_REG] = 0xff8;
+ 
++    if worker {
++        // done at once on the worker: its time to the task's, the FIFO's next or idle (fifo_pop)
++        device.rsp.task.cycles += dma_cycles(dma.dir, count as u64, length as u64);
++        return;
++    }
+     let rsp_cycles = if device.rsp.cpu.running {
+         device::rsp_cpu::elapsed_cpu_cycles(device)
+     } else {
+@@ -249,6 +268,21 @@ fn fifo_push(device: &mut device::Device, dir: DmaDir) {
+         panic!("RSP DMA already full")
+     }
+ 
++    if device.rsp.task.on {
++        // (PSGopher: the worker's DMA, done at once: busy, then idle again, as fifo_pop would)
++        device.rsp.fifo[0].dir = dir;
++        device.rsp.fifo[0].length = if dir == DmaDir::Read {
++            device.rsp.regs[SP_WR_LEN_REG]
++        } else {
++            device.rsp.regs[SP_RD_LEN_REG]
++        };
++        device.rsp.fifo[0].memaddr = device.rsp.regs[SP_MEM_ADDR_REG];
++        device.rsp.fifo[0].dramaddr = device.rsp.regs[SP_DRAM_ADDR_REG];
++        do_dma(device, device.rsp.fifo[0]);
++        device.rsp.regs[SP_DMA_BUSY_REG] = 0;
++        device.rsp.regs[SP_STATUS_REG] &= !(SP_STATUS_DMA_BUSY | SP_STATUS_DMA_FULL);
++        return;
++    }
+     device.rsp.cpu.sync_point = true;
+ 
+     if device.rsp.regs[SP_DMA_BUSY_REG] != 0 {
+@@ -303,6 +337,7 @@ pub fn read_regs(
+     address: u64,
+     _access_size: device::memory::AccessSize,
+ ) -> u32 {
++    device::rsp_parallel::join(device); // (PSGopher)
+     if !device.rsp.cpu.running {
+         device::cop0::add_cycles(device, 20);
+     }
+@@ -338,6 +373,7 @@ pub fn read_regs(
+ }
+ 
+ pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u32) {
++    device::rsp_parallel::join(device); // (PSGopher)
+     let reg = (address & 0xFFFF) >> 2;
+     match reg as usize {
+         SP_STATUS_REG => {
+@@ -369,11 +405,13 @@ pub fn read_regs2(
+     address: u64,
+     _access_size: device::memory::AccessSize,
+ ) -> u32 {
++    device::rsp_parallel::join(device); // (PSGopher)
+     device::cop0::add_cycles(device, 20);
+     device.rsp.regs2[((address & 0xFFFF) >> 2) as usize]
+ }
+ 
+ pub fn write_regs2(device: &mut device::Device, address: u64, value: u32, mask: u32) {
++    device::rsp_parallel::join(device); // (PSGopher)
+     let reg = (address & 0xFFFF) >> 2;
+     match reg as usize {
+         SP_PC_REG => {
+@@ -397,7 +435,9 @@ fn update_sp_status(device: &mut device::Device, w: u32) {
+         device.rsp.regs[SP_STATUS_REG] &= !SP_STATUS_HALT
+     }
+     if w & SP_SET_HALT != 0 && w & SP_CLR_HALT == 0 {
+-        device::events::remove_event(device, device::events::EVENT_TYPE_SP);
++        if !device.rsp.task.on {
++            device::events::remove_event(device, device::events::EVENT_TYPE_SP);
++        }
+         device.rsp.regs[SP_STATUS_REG] |= SP_STATUS_HALT
+     }
+ 
+@@ -408,11 +448,19 @@ fn update_sp_status(device: &mut device::Device, w: u32) {
+ 
+     /* clear SP interrupt */
+     if (w & SP_CLR_INTR) != 0 && (w & SP_SET_INTR) == 0 {
+-        device::mi::clear_rcp_interrupt(device, device::mi::MI_INTR_SP)
++        if device.rsp.task.on {
++            (device.rsp.task.intr_clear, device.rsp.task.intr_set) = (true, false)
++        } else {
++            device::mi::clear_rcp_interrupt(device, device::mi::MI_INTR_SP)
++        }
+     }
+     /* set SP interrupt */
+     if (w & SP_SET_INTR) != 0 && (w & SP_CLR_INTR) == 0 {
+-        device::mi::set_rcp_interrupt(device, device::mi::MI_INTR_SP);
++        if device.rsp.task.on {
++            (device.rsp.task.intr_set, device.rsp.task.intr_clear) = (true, false)
++        } else {
++            device::mi::set_rcp_interrupt(device, device::mi::MI_INTR_SP);
++        }
+     }
+ 
+     /* clear / set single step */
+@@ -497,10 +545,19 @@ fn update_sp_status(device: &mut device::Device, w: u32) {
+ 
+     if device.rsp.regs[SP_STATUS_REG] & SP_STATUS_HALT == 0 && was_halted {
+         device.rsp.cpu.broken = false;
++        if device.rsp.task.on {
++            return; // (the worker's task goes on in its own loop)
++        }
++        device.rsp.task.sync_until_halt = false; // (PSGopher: a new task)
+         do_task(device);
+     }
+ }
+ 
++// PSGopher: an SP_STATUS write of the worker's task (rsp_parallel.rs)
++pub fn worker_update_sp_status(device: &mut device::Device, w: u32) {
++    update_sp_status(device, w)
++}
++
+ fn do_task(device: &mut device::Device) {
+     // single-step mode: the burst ends after one instruction
+     device.rsp.cpu.sync_point = device.rsp.regs[SP_STATUS_REG] & SP_STATUS_SSTEP != 0;
+@@ -508,8 +565,16 @@ fn do_task(device: &mut device::Device) {
+     device.rdp.last_status_value = 0;
      if device.rsp.regs[SP_DMA_BUSY_REG] == 1 {
          device.rsp.run_after_dma = true
++    } else if device::rsp_parallel::start(device) {
++        // (PSGopher: the task on the worker; collected by rsp_parallel::join)
      } else {
 +        #[cfg(target_vendor = "sie")]
 +        crate::psgopher::rsp_begin();
@@ -8722,6 +9204,296 @@ index 2823aef..f1efe13 100644
  
          device::events::create_event(device, device::events::EVENT_TYPE_SP, timer)
      }
+@@ -523,6 +588,11 @@ fn apply_pending_status(device: &mut device::Device) {
+ }
+ 
+ pub fn rsp_event(device: &mut device::Device) {
++    if device.rsp.task.in_flight {
++        // (PSGopher: the task's expected end: collected, its own end set)
++        device::rsp_parallel::join(device);
++        return;
++    }
+     apply_pending_status(device);
+     if device.rsp.cpu.broken {
+         device.rsp.regs[SP_STATUS_REG] |= SP_STATUS_HALT | SP_STATUS_BROKE;
+@@ -546,4 +616,5 @@ pub fn rsp_event(device: &mut device::Device) {
+ pub fn init(device: &mut device::Device) {
+     device.rsp.regs[SP_STATUS_REG] = 1;
+     device::rsp_cpu::init(device);
++    device::rsp_parallel::init();
+ }
+diff --git a/src/device/rsp_parallel.rs b/src/device/rsp_parallel.rs
+new file mode 100644
+index 0000000..64ef517
+--- /dev/null
++++ b/src/device/rsp_parallel.rs
+@@ -0,0 +1,266 @@
++// PSGopher: the RSP's tasks on a second core (BENCH > Emulation > RSP, "Parallel"; off by default:
++// "Original" is Gopher64's own, every burst of the RSP on the emulation thread between the VR4300's
++// events).
++//
++// When the VR4300 starts the RSP, the whole task runs on a worker thread against a copy of the RSP
++// and the RDP's registers, while the VR4300 goes on:
++//  - the task's DMAs are done at once (their time is added to the task's), after the same check the
++//    VR4300's RDRAM accesses make against the RDP's pending work (rdp_check_rdram);
++//  - each RDP command list the task starts is copied when it starts and handed to parallel-rdp on
++//    the emulation thread when the task is collected, so the RDP stays on that thread;
++//  - SP_STATUS changes are applied to the copy, an SP interrupt it raises or clears when collected;
++//  - a task that spins on something only the VR4300 can change (many short bursts in a row) is
++//    handed back unfinished and ends in Gopher64's own bursts.
++// The emulation thread collects the task (join) when the VR4300 touches the RSP's or the RDP's
++// registers or memory, at a save state, or at the SP event set at the start for the task's expected
++// end (the last task of its kind's length): only then does it wait, and only at those points, so a
++// run is the same every time whatever the host's speed. The task ends (its break, the SP interrupt)
++// at its start plus its RSP and DMA time, or when collected if that is later. Its results reach
++// RDRAM as the worker makes them, as in emulators that run a whole task at once; a game that
++// changes a task's data while it runs can differ.
++use crate::device;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++pub static ENABLED: AtomicBool = AtomicBool::new(false);
++
++/// A command list the task started: words as parallel-rdp takes them, and when (CPU cycles into the task)
++#[derive(Clone, Default)]
++pub struct RdpList {
++    pub at: u64,
++    pub words: Vec<u32>,
++}
++
++/// The task's own record, in the worker's copy (`on`), or the emulation thread's (`in_flight`)
++#[derive(Clone, Default)]
++pub struct Task {
++    // the worker's copy
++    pub on: bool,
++    pub cycles: u64, // the task's time so far, in CPU cycles: its bursts and its DMAs
++    pub lists: Vec<RdpList>,
++    pub intr_set: bool,
++    pub intr_clear: bool,
++    pub bail: bool,
++    // the emulation thread's
++    pub in_flight: bool,
++    pub start: u64, // COUNT when it started (kept with COUNT by translate_events)
++    pub kind: usize,
++    pub sync_until_halt: bool, // a task handed back: Gopher64's own bursts until it halts
++    pub last_length: [u64; 4], // the last task of each kind's length, the next one's expected end
++}
++
++struct Shared {
++    job: std::sync::Mutex<Option<usize>>, // the worker's Device, while it runs a task
++    wake: std::sync::Condvar,
++    done_lock: std::sync::Mutex<bool>,
++    done_cond: std::sync::Condvar,
++}
++
++static SHARED: Shared = Shared {
++    job: std::sync::Mutex::new(None),
++    wake: std::sync::Condvar::new(),
++    done_lock: std::sync::Mutex::new(true),
++    done_cond: std::sync::Condvar::new(),
++};
++
++static STARTED: std::sync::Once = std::sync::Once::new();
++
++// The worker's Device: a shallow copy of the emulation thread's, taken at each task's start and
++// never dropped (it shares RDRAM, and the tables and handles it never touches, with the original)
++struct WorkerDevice(*mut std::mem::MaybeUninit<device::Device>);
++unsafe impl Send for WorkerDevice {}
++unsafe impl Sync for WorkerDevice {}
++static WORKER_DEVICE: std::sync::OnceLock<WorkerDevice> = std::sync::OnceLock::new();
++
++unsafe extern "C" {
++    // thread_layout.c (the console's): the worker's processors under each game's Thread Layout
++    #[cfg(target_vendor = "sie")]
++    fn psgopher_layout_rsp_thread();
++}
++
++/// From the RSP's init: the setting, and the worker (started once, before the game's first VI, so
++/// that under Thread Layout it does not inherit the emulation thread's processor)
++pub fn init() {
++    ENABLED.store(
++        std::env::var("PSGOPHER_RSP_PARALLEL").is_ok_and(|v| v == "on"),
++        Ordering::Relaxed,
++    );
++    if !ENABLED.load(Ordering::Relaxed) {
++        return;
++    }
++    WORKER_DEVICE.get_or_init(|| {
++        WorkerDevice(Box::into_raw(Box::new(std::mem::MaybeUninit::<device::Device>::uninit())))
++    });
++    STARTED.call_once(|| {
++        std::thread::Builder::new()
++            .name("psgopher-rsp".into())
++            .stack_size(1 << 20)
++            .spawn(worker_main)
++            .expect("the RSP's worker thread");
++    });
++}
++
++fn worker_main() {
++    loop {
++        let job = {
++            let mut job = SHARED.job.lock().unwrap();
++            while job.is_none() {
++                job = SHARED.wake.wait(job).unwrap();
++            }
++            job.take().unwrap()
++        };
++        // (this game's Thread Layout, once a game)
++        #[cfg(target_vendor = "sie")]
++        unsafe {
++            psgopher_layout_rsp_thread()
++        };
++        let w = unsafe { (*(job as *mut std::mem::MaybeUninit<device::Device>)).assume_init_mut() };
++        // (a fault in the task hands it back unfinished: the emulation thread's bursts meet it again
++        // and report it the usual way, instead of the game waiting for a worker that is gone)
++        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_task(w))).is_err() {
++            w.rsp.task.bail = true;
++        }
++        let mut done = SHARED.done_lock.lock().unwrap();
++        *done = true;
++        SHARED.done_cond.notify_all();
++    }
++}
++
++// The task, on the worker: Gopher64's bursts one after another, with what do_task and rsp_event do
++// between them that concerns the RSP alone
++fn run_task(w: &mut device::Device) {
++    let mut short_bursts = 0u32;
++    loop {
++        w.rsp.cpu.sync_point = false;
++        w.rsp.last_status_value = None;
++        w.rdp.last_status_value = 0;
++        let burst = device::rsp_cpu::run(w);
++        w.rsp.task.cycles += burst;
++        if w.rsp.cpu.broken || w.rsp.task.bail {
++            return;
++        }
++        let pending = std::mem::take(&mut w.rsp.pending_status);
++        if pending != 0 {
++            device::rsp_interface::worker_update_sp_status(w, pending);
++        }
++        let status = w.rsp.regs[device::rsp_interface::SP_STATUS_REG];
++        if status & device::rsp_interface::SP_STATUS_HALT != 0 {
++            return;
++        }
++        if status & device::rsp_interface::SP_STATUS_SSTEP != 0 {
++            w.rsp.task.bail = true;
++            return;
++        }
++        // a burst of a few cycles that a status, semaphore or RDP read ended, again and again: it
++        // waits for the VR4300
++        if burst < 64 {
++            short_bursts += 1;
++            if short_bursts > 2000 {
++                w.rsp.task.bail = true;
++                return;
++            }
++        } else {
++            short_bursts = 0;
++        }
++    }
++}
++
++fn kind_of(device: &device::Device) -> usize {
++    // OSTask's type in DMEM (0xFC0): 1 graphics, 2 audio
++    let t = u32::from_be_bytes(device.rsp.mem[0xFC0..0xFC4].try_into().unwrap());
++    (t as usize).min(3)
++}
++
++/// do_task's choice: the task to the worker (true), or Gopher64's own bursts (false)
++pub fn start(device: &mut device::Device) -> bool {
++    if !ENABLED.load(Ordering::Relaxed)
++        || device.rsp.task.in_flight
++        || device.rsp.task.sync_until_halt
++        || device.rsp.regs[device::rsp_interface::SP_STATUS_REG] & device::rsp_interface::SP_STATUS_SSTEP != 0
++        || device::events::get_event(device, device::events::EVENT_TYPE_SPDMA).is_some()
++        || device.rsp.regs[device::rsp_interface::SP_DMA_FULL_REG] != 0
++    {
++        return false;
++    }
++    let Some(wd) = WORKER_DEVICE.get() else {
++        return false;
++    };
++    // the RDP's pending commands submitted, so that the worker's RDRAM checks only wait
++    crate::ui::video::submit_rdp_pending();
++    let now = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
++    let kind = kind_of(device);
++    unsafe {
++        let w = wd.0;
++        std::ptr::copy_nonoverlapping(device as *const device::Device, (*w).as_mut_ptr(), 1);
++        let w = (*w).assume_init_mut();
++        // (the copy's own task record, written over the shallow copy without dropping it)
++        std::ptr::write(&mut w.rsp.task, Task { on: true, ..Default::default() });
++        std::ptr::write(&mut w.rsp.cpu.running, false);
++    }
++    device.rsp.task.in_flight = true;
++    device.rsp.task.start = now;
++    device.rsp.task.kind = kind;
++    // collected at the expected end at the latest
++    let expected = device.rsp.task.last_length[kind];
++    device::events::create_event(device, device::events::EVENT_TYPE_SP, expected);
++    *SHARED.done_lock.lock().unwrap() = false;
++    *SHARED.job.lock().unwrap() = Some(wd.0 as usize);
++    SHARED.wake.notify_one();
++    true
++}
++
++/// The task collected: waits for the worker, then its results on the emulation thread
++pub fn join(device: &mut device::Device) {
++    if !device.rsp.task.in_flight {
++        return;
++    }
++    {
++        let mut done = SHARED.done_lock.lock().unwrap();
++        while !*done {
++            done = SHARED.done_cond.wait(done).unwrap();
++        }
++    }
++    // (the worker wrote through its own copy: nothing of this Device is assumed unchanged)
++    let device = std::hint::black_box(device);
++    let w = unsafe { (*WORKER_DEVICE.get().unwrap().0).assume_init_mut() };
++    let task = std::mem::take(&mut w.rsp.task);
++    // the RSP's state back
++    device.rsp.cpu.clone_from(&w.rsp.cpu);
++    device.rsp.regs = w.rsp.regs;
++    device.rsp.regs2 = w.rsp.regs2;
++    device.rsp.mem = w.rsp.mem;
++    device.rsp.fifo = w.rsp.fifo;
++    device.rsp.last_status_value = w.rsp.last_status_value;
++    device.rsp.run_after_dma = w.rsp.run_after_dma;
++    device.rsp.pending_status = w.rsp.pending_status;
++    device.rsp.cpu.running = false;
++    // the RDP's registers: the task's, with the busy bits the emulation thread's DP events keep
++    let busy = device::rdp::DPC_STATUS_BUSY_BITS;
++    let status = (device.rdp.regs_dpc[device::rdp::DPC_STATUS_REG] & busy)
++        | (w.rdp.regs_dpc[device::rdp::DPC_STATUS_REG] & !busy);
++    device.rdp.regs_dpc = w.rdp.regs_dpc;
++    device.rdp.regs_dpc[device::rdp::DPC_STATUS_REG] = status;
++    device.rdp.wait_frozen = w.rdp.wait_frozen;
++    device.rdp.last_status_value = w.rdp.last_status_value;
++    // its command lists to parallel-rdp, each at its time
++    let start = device.rsp.task.start;
++    for list in &task.lists {
++        device::rdp::run_rdp_words(device, start + list.at, &list.words);
++    }
++    if task.intr_set {
++        device::mi::set_rcp_interrupt(device, device::mi::MI_INTR_SP);
++    }
++    if task.intr_clear {
++        device::mi::clear_rcp_interrupt(device, device::mi::MI_INTR_SP);
++    }
++    let kind = device.rsp.task.kind;
++    device.rsp.task.in_flight = false;
++    device.rsp.task.sync_until_halt = task.bail;
++    if !task.bail {
++        device.rsp.task.last_length[kind] = task.cycles;
++    }
++    #[cfg(target_vendor = "sie")]
++    crate::psgopher::emu_add(1, task.cycles);
++    // the task's end (or, handed back, where Gopher64's bursts go on)
++    let now = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
++    device::events::create_event_at(device, device::events::EVENT_TYPE_SP, (start + task.cycles).max(now));
++}
 diff --git a/src/device/rsp_su_instructions.rs b/src/device/rsp_su_instructions.rs
 index c8689f1..b4050e1 100644
 --- a/src/device/rsp_su_instructions.rs
@@ -11837,7 +12609,7 @@ index 5186b28..4ad325b 100644
  }
  
 diff --git a/src/savestates.rs b/src/savestates.rs
-index e061f62..f573a76 100644
+index e061f62..356c8d9 100644
 --- a/src/savestates.rs
 +++ b/src/savestates.rs
 @@ -122,6 +122,8 @@ impl SavestateData {
@@ -11849,7 +12621,15 @@ index e061f62..f573a76 100644
      let save_rewind = if device.netplay.is_none()
          && device.ui.config.emulation.rewind
          && device.vi.elapsed_time - device.ui.savestate.last_rewind_saved > 1.0
-@@ -180,17 +182,25 @@ pub fn create_savestate(device: &mut device::Device, rewind: bool, rewind_frame:
+@@ -143,6 +145,7 @@ pub fn process_savestates(device: &mut device::Device) {
+ }
+ 
+ pub fn create_savestate(device: &mut device::Device, rewind: bool, rewind_frame: Option<i32>) {
++    device::rsp_parallel::join(device); // (PSGopher: a task on the worker collected first)
+     ui::video::idle();
+ 
+     // Rewind snapshots reuse the buffers of the pool entry they replace or evict.
+@@ -180,17 +183,25 @@ pub fn create_savestate(device: &mut device::Device, rewind: bool, rewind_frame:
      }
  
      let save_path = device.ui.storage.paths.savestate_file_path.clone();
@@ -11881,7 +12661,15 @@ index e061f62..f573a76 100644
              Some(compressed_file)
          } else {
              None
-@@ -256,6 +266,11 @@ pub fn load_savestate(device: &mut device::Device, rewind: bool, rewind_frame: O
+@@ -222,6 +233,7 @@ pub fn create_savestate(device: &mut device::Device, rewind: bool, rewind_frame:
+ }
+ 
+ pub fn load_savestate(device: &mut device::Device, rewind: bool, rewind_frame: Option<i32>) {
++    device::rsp_parallel::join(device); // (PSGopher)
+     if retroachievements::get_hardcore() {
+         ui::video::onscreen_message(
+             "Cannot load savestate in RA hardcore mode",
+@@ -256,6 +268,11 @@ pub fn load_savestate(device: &mut device::Device, rewind: bool, rewind_frame: O
              && let Ok(ra_state) = ui::storage::decompress_file(&savestate, "ra_state")
              && let Ok(state) = postcard::from_bytes::<Box<device::Device>>(&device_data)
              && let Ok(saves) = postcard::from_bytes(&saves_data)
@@ -12133,7 +12921,7 @@ index 0fe2469..11be6c6 100644
  }
  
 diff --git a/src/ui/video.rs b/src/ui/video.rs
-index 2d58833..e5ae4e9 100644
+index 2d58833..c25b7f4 100644
 --- a/src/ui/video.rs
 +++ b/src/ui/video.rs
 @@ -38,8 +38,18 @@ pub fn init(device: &mut device::Device, netplay: bool) {
@@ -12188,3 +12976,23 @@ index 2d58833..e5ae4e9 100644
      let mut paused = true;
      let mut frame_advance = false;
      while paused && !frame_advance {
+@@ -291,6 +319,19 @@ pub fn process_rdp_list(now: u64) -> u64 {
+     unsafe { rdp_process_commands(now) }
+ }
+ 
++// PSGopher: the RSP's tasks on a second core (device/rsp_parallel.rs)
++pub fn process_rdp_words(now: u64, words: &[u32]) -> u64 {
++    unsafe { rdp_process_words(now, words.as_ptr(), words.len() as u32) }
++}
++
++pub fn check_rdram_worker(address: u32, length: u32, write: bool) {
++    unsafe { rdp_check_rdram_worker(address, length, write) }
++}
++
++pub fn submit_rdp_pending() {
++    unsafe { rdp_submit_pending() }
++}
++
+ pub fn translate_rdp_busy_until(old_count: u64, new_count: u64) {
+     unsafe { rdp_translate_busy_until(old_count, new_count) }
+ }
