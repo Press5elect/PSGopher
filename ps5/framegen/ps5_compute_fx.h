@@ -130,6 +130,10 @@ namespace PS5ComputeFX
 			float giveUp = 0.15f;       // over this nothing fits, and the two pictures are mixed
 			float tolerance = 1.0f;     // pixels (+8% of the motion) a field may be off a motion
 			float otherCost = 0.0f;     // on top for any motion but the fields' own at the pixel (0: tried, no gain)
+			// (PSGopher) where the two pictures differ by no more than this around a pixel (its 3x3,
+			// each channel, 0..1), it did not move: the two mixed in place, not moved by the flow's
+			// false motion in dither and fine texture (which shimmers); 0: off
+			float stillLimit = 6.0f / 255.0f;
 			bool debugView = false;     // the output shows what was decided (fg_warp.comp), not a picture
 		};
 		void SetTuning(const Tuning& tuning) { m_tuning = tuning; }

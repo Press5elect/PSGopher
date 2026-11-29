@@ -799,6 +799,37 @@ static void test_frame_generation(const std::string& out, const char* fiFolder)
 		CHECK(!cut, "a still picture (%s) was taken for a cut", kQualityNames[q]);
 	}
 
+	// PSGopher: a still picture with dither noise in each of the two (the N64's VI dither and an
+	// upscaled render's fine texture: up to 3 levels, another each picture). What is made must be
+	// the two mixed where they are; the noise's false motion moving fine texture about is what
+	// shows as shimmering, the made pictures between the game's own.
+	for (int q = 0; q < 3; q++)
+	{
+		const Shot shot = {"still", 0, 0, 0, 0, 0, 1};
+		std::vector<uint8_t> a(BYTES), b(BYTES), mixed(BYTES);
+		render(shot, 0.0, a.data(), W, H);
+		b = a;
+		for (size_t i = 0; i < BYTES; i++)
+		{
+			if (i % 4 == 3)
+				continue;
+			const int na = (int)(hash2((int)(i % (W * 4)), (int)(i / (W * 4))) * 7.0) - 3;
+			const int nb = (int)(hash2((int)(i % (W * 4)) + 7919, (int)(i / (W * 4)) + 104729) * 7.0) - 3;
+			a[i] = (uint8_t)std::clamp((int)a[i] + na, 0, 255);
+			b[i] = (uint8_t)std::clamp((int)b[i] + nb, 0, 255);
+		}
+		for (size_t i = 0; i < BYTES; i++)
+			mixed[i] = (uint8_t)(((int)a[i] + (int)b[i] + 1) / 2);
+		between(rigs[q], a.data(), b.data(), 0.5f, made.data());
+		size_t moved = 0;
+		for (size_t i = 0; i < BYTES; i++)
+			moved += std::abs((int)made[i] - (int)mixed[i]) > 4;
+		const double p = psnr(made.data(), mixed.data(), W, H, 0);
+		std::printf("    a still picture with dither noise (%s): %.2f dB from the two mixed in place, %.3f%% of values off by more than 4\n",
+			kQualityNames[q], p, 100.0 * (double)moved / (double)BYTES);
+		CHECK(p > 44.0 && moved < BYTES / 1000, "a still picture with dither noise (%s): %.2f dB, %zu values moved", kQualityNames[q], p, moved);
+	}
+
 	// After a cut the newer picture (or the older, when asked) is shown as it is.
 	{
 		const Shot shot = {"cut", 20, 0, 0, 0, 0, 0, 0, 0, 1};

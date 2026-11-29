@@ -4,6 +4,11 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
+- Changed: Frame Generation shimmers much less: where the two pictures barely differ around a pixel
+  and the motion found there is two pixels at most, the pixel is the two mixed where it is, not
+  fetched from where the flow's false motion in dither and fine texture puts it (a still textured
+  picture with dither noise: 47.3 to 56.2 dB against the two mixed in place, 0.136% to 0.028% of
+  values off by more than 4; the moving scenes of the module's test as before, two slightly better).
 - Fixed: Frame Generation made nothing on the console (the boot log: `frame generation failed (an
   image view is missing): off`): parallel-rdp's Granite makes no image view for a sampled or storage
   image when the driver has `VK_EXT_descriptor_heap`, as the console's RADV does; the frame

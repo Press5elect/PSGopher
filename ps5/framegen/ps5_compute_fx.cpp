@@ -267,7 +267,8 @@ namespace PS5ComputeFX
 			float tolerance;
 			float giveUp;
 			float otherCost;
-			float pad0, pad1, pad2;
+			float stillLimit; // (PSGopher: fg_warp.comp's still guard)
+			float pad1, pad2;
 		};
 		static_assert(sizeof(CompositePush) == 64);
 
@@ -924,6 +925,7 @@ namespace PS5ComputeFX
 		comp.neighbours = static_cast<uint32_t>(m_quality);
 		comp.tolerance = m_tuning.tolerance;
 		comp.giveUp = m_tuning.giveUp;
+		comp.stillLimit = m_tuning.stillLimit;
 		comp.otherCost = m_tuning.otherCost;
 		Dispatch(cmd, kComposite, compositeSet, &comp, sizeof(comp), DivideUp(m_width, 8), DivideUp(m_height, 8), 1);
 		ExitBarrier(cmd);

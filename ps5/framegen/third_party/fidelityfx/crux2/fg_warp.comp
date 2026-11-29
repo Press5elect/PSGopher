@@ -284,7 +284,8 @@ layout(push_constant, std430) uniform Constants
 	float tolerance;    // pixels a field may differ from a motion and still agree with it
 	float giveUp;       // a cost over which nothing fits: the two pictures are mixed
 	float otherCost;    // what any motion but the fields' own at this pixel costs on top
-	float pad0, pad1, pad2;
+	float stillLimit;   // (PSGopher) the two pictures this close around a pixel: it did not move
+	float pad1, pad2;
 } pc;
 
 vec3 older(vec2 pos)
@@ -464,6 +465,35 @@ void main()
 		const vec2 smoothNewer = -fieldNewer(x + (1.0 - pc.t) * m);
 		m = fieldOlder(x);
 		const vec2 smoothOlder = fieldOlder(x - pc.t * m);
+		// PSGopher: what did not move is the two pictures mixed where it is, unfiltered. Where the
+		// two differ by no more than stillLimit around the pixel (3x3, each channel) and the fields
+		// move it by two pixels at most, nothing moved there but dither and fine texture, whose
+		// false motion the flow follows: a pixel fetched from a fraction of a pixel away, a
+		// different one each made picture, is the shimmering between the game's own pictures. (A
+		// real move is larger, or changes the pixels; a slow one over a smooth area mixed in place
+		// is off by the limit at most.)
+		if (pc.stillLimit > 0.0 && max(length(smoothNewer), length(smoothOlder)) <= 2.0)
+		{
+			const ivec2 last = ivec2(pc.pictureSize) - 1;
+			float change = 0.0;
+			for (int dy = -1; dy <= 1; dy++)
+			{
+				for (int dx = -1; dx <= 1; dx++)
+				{
+					const ivec2 q = clamp(pixel + ivec2(dx, dy), ivec2(0), last);
+					const vec3 d = abs(texelFetch(r_older, q, 0).rgb - texelFetch(r_newer, q, 0).rgb);
+					change = max(change, max(d.r, max(d.g, d.b)));
+				}
+			}
+			if (change <= pc.stillLimit)
+			{
+				vec3 still = mix(texelFetch(r_older, pixel, 0).rgb, texelFetch(r_newer, pixel, 0).rgb, pc.t);
+				if ((pc.flags & 2u) != 0u)
+					still = vec3(0.0, 0.0, 0.35); // (the debug view: dark blue, kept as it was)
+				imageStore(w_output, pixel, vec4(still, 1.0));
+				return;
+			}
+		}
 		tryMotion(x, smoothNewer);
 		if (distance(smoothOlder, smoothNewer) > 0.25)
 			tryMotion(x, smoothOlder);

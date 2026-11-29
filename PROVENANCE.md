@@ -87,8 +87,11 @@ Each of these keeps its attribution term ("OGBox by Press5elect", "Crux2 by Pres
   - the rules for the settings' words;
   - frame generation (`ps5/framegen/`: `PS5ComputeFX::OpticalFlowFG`, its shaders and SPIR-V,
     `PS5FrameGen::Pacer`, `make-compute-fx.sh`; `ps5/tests/framegen/computefx_test.cpp`), from
-    Crux2 v1.0.24 (d7c1f60), unchanged but for a volk include and its paths. PSGopher's own part is
-    the wiring into parallel-rdp's presentation (`render_frame` in the patch) and the settings.
+    Crux2 v1.0.24 (d7c1f60), changed by PSGopher in four places: a volk include and its paths; the
+    composite's still guard (`fg_warp.comp`, `Tuning::stillLimit`); `Record`'s reasons for a failure
+    and its descriptor sets asked again from a larger pool. PSGopher's own part is also the wiring
+    into parallel-rdp's presentation (`psgopher_framegen.hpp`, its views made for Granite's images)
+    and the settings.
 
 ## What is not PSGopher's own
 
