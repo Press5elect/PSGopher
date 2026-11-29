@@ -4,6 +4,8 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
+## v0.0.3 (2026-11-29)
+
 - Added: **Frame Generation Method** (BENCH > Video): **MihawkGen** (Mihawk's trained network, by way of
   Crux2; the default) or Optical Flow (AMD FSR 3's, as before). On a probe of `NSME` with much movement,
   each picture made from the one before and the one after and compared with the real one: MihawkGen

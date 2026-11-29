@@ -79,12 +79,12 @@ not included: choose your 4 MB dump of it in BENCH > Emulation > 64DD IPL (✕),
   - **CPU**: Original (the default: Gopher64's interpreter), Recompiler (native code with the same
     results, cycle for cycle) or Fast Recompiler (native code without the instruction cache's timing:
     a game runs as at a higher clock, and each instruction costs less to emulate).
-  - **Frame Generation**: Off (the default) or On, and **Frame Generation Quality** (Performance,
-    Balanced, Best): for a game that draws 30 or 20 pictures a second, the pictures between its own
-    are made (Crux2's frame generation: AMD FSR 3's optical flow and Crux2's passes), so movement is
-    smooth at 60. While it makes them everything is shown one refresh later; fast movement in front of
-    something else can leave a faint double image; after a cut nothing is made. A game at 60 is left
-    as it is.
+  - **Frame Generation**: Off (the default) or On, **Frame Generation Method** (MihawkGen, the
+    default: a trained network, Mihawk's, by way of Crux2; or Optical Flow: AMD FSR 3's optical flow
+    and Crux2's passes) and **Frame Generation Quality** (Performance, Balanced, Best, for Optical
+    Flow): for a game that draws 30 or 20 pictures a second, the pictures between its own are made, so
+    movement is smooth at 60. While it makes them everything is shown one refresh later; after a cut
+    nothing is made. A game at 60 is left as it is.
   - **Downsampling**: Off, 1/2, 1/4 or 1/8: the upscaled picture scaled down by that much, never below
     the original size. SSAA downscaling, when on, always scales down all the way.
   - **VI Bilinear** (Auto: off at 4x and 8x, on at 1x and 2x; On; Off), **VI Anti-Aliasing**,
