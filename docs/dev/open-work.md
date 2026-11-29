@@ -63,6 +63,18 @@ same commit as the change that adds or settles an item ([`workflow.md`](workflow
   line's instruction-cache check, and its handlers' calls); Fast is ~17% cheaper an instruction but
   inexact by design. Next for Fast: superblocks across forward branches (Salsa64's), native MULT/DIV
   and FPU arithmetic, a return-address stack for jr; for both, a console measurement.
+- **RACK as a bookcase** (the owner's request, 2026-11-29; mockups in [`mockups/rack/`](mockups/rack/),
+  made by `make-mockups.py` with made-up names): a wooden case of five shelves filled edge to edge with
+  box spines (about 45 a shelf at 1920x1080 against today's 15 sticks on one shelf), each spine the
+  region's box (USA black, PAL light grey, Japan white) with the game's colour band, its name up the
+  spine and a `64` badge; the chosen one pulled out and lit. Letter cards stand between the letters
+  (L2 · R2 jump card to card); a filter leaves the empty wood. The panel: the game's box over its own
+  probe picture (or a blurred cover when it has none), then name, genre and players, the facts grid,
+  the description, Power on · Probes · Game page. To do in `Frontend::rack` (`frontend.cpp`): the
+  spine's colour from the cover's main hue when one is cached (FE-003 still holds: no cover is asked
+  for to draw a spine), names rotated with the code's present `-90` vertex turn, the rows scrolled
+  shelf by shelf, the crawl's pictures (`3-rack`, `4-rack-sorted-filtered`, `15-rack-letter-O`) checked
+  against the mockups. Before it is done: the frame time with 230 spines a screen on the console.
 - A host-side benchmark of the core (emulated cycles a second on the PC for a ROM) to compare builds
   without a console.
 
