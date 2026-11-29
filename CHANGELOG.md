@@ -4,6 +4,11 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
+- Fixed: Frame Generation made nothing on the console (the boot log: `frame generation failed (an
+  image view is missing): off`): parallel-rdp's Granite makes no image view for a sampled or storage
+  image when the driver has `VK_EXT_descriptor_heap`, as the console's RADV does; the frame
+  generation's three images now have views of their own. Its descriptor sets are also asked again
+  from a pool four times the size if the first cannot give them, and a failure says why.
 - Added: **Frame Generation** (BENCH > Video; off by default) and **Frame Generation Quality**
   (Performance, Balanced, Best): Crux2's frame generation (`ps5/framegen`, from Crux2 v1.0.24:
   AMD FidelityFX SDK 2.3.0's optical flow with Crux2's camera, refine, verdict and composite passes,

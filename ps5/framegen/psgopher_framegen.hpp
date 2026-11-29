@@ -26,6 +26,11 @@ static struct {
   Vulkan::ImageHandle frames[2]; // copies of the last two new pictures
   unsigned newest = 0, count = 0;
   Vulkan::ImageHandle out;       // the picture made
+  // the three images' views for the module, made here: Granite makes none for an image only sampled or
+  // written as storage when the driver has VK_EXT_descriptor_heap (RADV on the console), its own
+  // descriptors then going straight into the heap
+  VkImageView frame_views[2] = {}, out_view = VK_NULL_HANDLE;
+  Vulkan::Device *views_device = nullptr;
   bool out_written = false;      // (UNDEFINED until the first record)
   uint32_t last_origin = 0;
   uint64_t made = 0, own = 0;
@@ -48,14 +53,44 @@ template <typename Word> static void psgopher_framegen_settings(Word word) {
                                                   : "off");
 }
 
+// a plain 2D view of a Granite image, for the module (VK_NULL_HANDLE when it cannot be made)
+static VkImageView psgopher_framegen_view(Vulkan::Device &device, const Vulkan::Image &image, VkImageUsageFlags usage) {
+  VkImageViewUsageCreateInfo usage_info = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
+  usage_info.usage = usage;
+  VkImageViewCreateInfo info = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  info.pNext = &usage_info;
+  info.image = image.get_image();
+  info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+  info.format = image.get_format();
+  info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  VkImageView view = VK_NULL_HANDLE;
+  if (device.get_device_table().vkCreateImageView(device.get_device(), &info, nullptr, &view) != VK_SUCCESS)
+    return VK_NULL_HANDLE;
+  return view;
+}
+
+// the views and images given back (the GPU done with them)
+static void psgopher_framegen_free_images() {
+  if (psg_fg.views_device) {
+    auto &table = psg_fg.views_device->get_device_table();
+    const VkDevice d = psg_fg.views_device->get_device();
+    for (VkImageView *v : {&psg_fg.frame_views[0], &psg_fg.frame_views[1], &psg_fg.out_view}) {
+      if (*v)
+        table.vkDestroyImageView(d, *v, nullptr);
+      *v = VK_NULL_HANDLE;
+    }
+  }
+  for (auto &f : psg_fg.frames)
+    f.reset();
+  psg_fg.out.reset();
+}
+
 static void psgopher_framegen_release() {
   if (psg_fg.flow.IsCreated()) {
     psgopher_framegen_wait_idle();
     psg_fg.flow.Destroy();
   }
-  for (auto &f : psg_fg.frames)
-    f.reset();
-  psg_fg.out.reset();
+  psgopher_framegen_free_images();
   psg_fg.count = 0;
   psg_fg.pacer.Reset();
   if (psg_fg.own)
@@ -81,9 +116,7 @@ static Vulkan::ImageHandle psgopher_framegen(Vulkan::Device &device, Vulkan::Ima
     // another size (a new video mode): what was kept is of no use, the flow is made again
     device.wait_idle();
     psg_fg.flow.Destroy();
-    for (auto &f : psg_fg.frames)
-      f.reset();
-    psg_fg.out.reset();
+    psgopher_framegen_free_images();
     psg_fg.count = 0;
     psg_fg.pacer.Reset();
   }
@@ -99,11 +132,17 @@ static Vulkan::ImageHandle psgopher_framegen(Vulkan::Device &device, Vulkan::Ima
     out.layout = Vulkan::ImageLayout::General;
     psg_fg.out = device.create_image(out);
     psg_fg.out_written = false;
+    psg_fg.views_device = &device;
+    for (unsigned i = 0; i < 2; i++)
+      psg_fg.frame_views[i] = psg_fg.frames[i] ? psgopher_framegen_view(device, *psg_fg.frames[i], VK_IMAGE_USAGE_SAMPLED_BIT) : VK_NULL_HANDLE;
+    psg_fg.out_view = psg_fg.out ? psgopher_framegen_view(device, *psg_fg.out, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
+                                 : VK_NULL_HANDLE;
     PS5ComputeFX::Device d;
     d.physicalDevice = device.get_physical_device();
     d.device = device.get_device();
     d.framesInFlight = std::max(3u, device.get_num_frame_contexts());
-    if (!psg_fg.frames[0] || !psg_fg.frames[1] || !psg_fg.out ||
+    if (!psg_fg.frames[0] || !psg_fg.frames[1] || !psg_fg.out || !psg_fg.frame_views[0] || !psg_fg.frame_views[1] ||
+        !psg_fg.out_view ||
         !psg_fg.flow.Create(d, w, h, VK_FORMAT_R8G8B8A8_UNORM, psg_fg.quality)) {
       psgopher_say("video: frame generation could not be made (%s): off", psg_fg.flow.LastError());
       psg_fg.failed = true;
@@ -156,9 +195,9 @@ static Vulkan::ImageHandle psgopher_framegen(Vulkan::Device &device, Vulkan::Ima
                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                          VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
       PS5ComputeFX::FrameGenInput in;
-      in.previous = psg_fg.frames[psg_fg.newest ^ 1]->get_view().get_view().view;
-      in.current = psg_fg.frames[psg_fg.newest]->get_view().get_view().view;
-      in.output = psg_fg.out->get_view().get_view().view;
+      in.previous = psg_fg.frame_views[psg_fg.newest ^ 1];
+      in.current = psg_fg.frame_views[psg_fg.newest];
+      in.output = psg_fg.out_view;
       in.t = t;
       in.showCurrentOnCut = true;
       if (psg_fg.flow.Record(cmd->get_command_buffer(), in)) {
