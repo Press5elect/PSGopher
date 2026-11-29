@@ -102,6 +102,10 @@ void TitleSettings::load()
 			finalFilter = !strcmp(value, "bilinear") ? 1 : !strcmp(value, "nearest") ? 2 : !strcmp(value, "bicubic") ? 3 : !strcmp(value, "lanczos") ? 4 : 0;
 		else if (!strcmp(key, "post_aa"))
 			postAa = !strcmp(value, "fxaa") ? 1 : 0;
+		else if (!strcmp(key, "frame_generation"))
+			frameGen = !strcmp(value, "on") ? 1 : 0;
+		else if (!strcmp(key, "frame_generation_quality"))
+			frameGenQuality = !strcmp(value, "performance") ? 0 : !strcmp(value, "best") ? 2 : 1;
 		else if (!strcmp(key, "sharpening"))
 			sharpening = !strcmp(value, "low") ? 1 : !strcmp(value, "medium") ? 2 : !strcmp(value, "high") ? 3 : 0;
 		else if (!strcmp(key, "vi_bilinear"))
@@ -128,6 +132,8 @@ void TitleSettings::load()
 			pak[key[4] - '1'] = !strcmp(value, "controller") ? 1 : !strcmp(value, "rumble") ? 2 : !strcmp(value, "none") ? 3 : 0;
 		else if (!strcmp(key, "rsp_parallel"))
 			rspParallel = !strcmp(value, "recompiler") ? 2 : !strcmp(value, "parallel") ? 1 : 0;
+		else if (!strcmp(key, "cpu_recompiler"))
+			cpuRecompiler = !strcmp(value, "on") ? 1 : 0;
 		else if (!strcmp(key, "idle_thread"))
 			idleThread = !strcmp(value, "skip") ? 1 : 0;
 		else if (!strcmp(key, "cpu_timing"))
@@ -315,10 +321,13 @@ bool TitleSettings::save() const
 		         "# rsp_parallel: original (Gopher64's: the RSP in bursts between the VR4300's events, on the emulation thread)\n"
 		         "# or parallel (each RSP task on a second core while the VR4300 goes on; its timing is not Gopher64's) or\n"
 		         "# recompiler (parallel, each task in ParaLLEl-RSP's recompiled code)\n"
-		         "rsp_parallel = %s\n",
+		         "rsp_parallel = %s\n"
+		         "# cpu_recompiler: off (Gopher64's VR4300 interpreter) or on (PSGopher's recompiler: the same results, cycle for\n"
+		         "# cycle, as the interpreter in the lockstep harness)\n"
+		         "cpu_recompiler = %s\n",
 		         kPakWords[std::clamp(pak[0], 0, 3)], kPakWords[std::clamp(pak[1], 0, 3)], kPakWords[std::clamp(pak[2], 0, 3)],
 		         kPakWords[std::clamp(pak[3], 0, 3)], threadLayout ? "on" : "off",
-		         rspParallel == 2 ? "recompiler" : rspParallel ? "parallel" : "original");
+		         rspParallel == 2 ? "recompiler" : rspParallel ? "parallel" : "original", cpuRecompiler ? "on" : "off");
 	}
 	{
 		static const char *const kSharpeningWords[] = { "off", "low", "medium", "high" };
@@ -327,8 +336,14 @@ bool TitleSettings::save() const
 		         "\n# post_aa: anti-aliasing at the screen's resolution, after the final filter: off or fxaa (NVIDIA FXAA 3.11)\n"
 		         "post_aa = %s\n"
 		         "# sharpening: AMD FidelityFX CAS at the screen's resolution, after post_aa: off, low, medium or high\n"
-		         "sharpening = %s\n",
-		         postAa == 1 ? "fxaa" : "off", kSharpeningWords[std::clamp(sharpening, 0, 3)]);
+		         "sharpening = %s\n"
+		         "# frame_generation: off or on (Crux2's: pictures made between a 30 or 20 a second game's own, by AMD FSR 3's\n"
+		         "# optical flow and Crux2's passes; everything is shown a VI later while it makes them)\n"
+		         "frame_generation = %s\n"
+		         "# frame_generation_quality: performance, balanced or best (the size the motion is searched at)\n"
+		         "frame_generation_quality = %s\n",
+		         postAa == 1 ? "fxaa" : "off", kSharpeningWords[std::clamp(sharpening, 0, 3)], frameGen ? "on" : "off",
+		         frameGenQuality == 0 ? "performance" : frameGenQuality == 2 ? "best" : "balanced");
 	}
 	/* one write of a small file, beside it first */
 	const std::string path = file.empty() ? kTitleSettingsFile : file;
@@ -368,6 +383,9 @@ const Field kFields[] = {
 	  [](TitleSettings &t, int64_t v) { t.audioBuffer = (int)std::clamp<int64_t>(v, 2, 8) / 2 * 2; } },
 	{ "final_filter", [](const TitleSettings &t) -> int64_t { return t.finalFilter; }, [](TitleSettings &t, int64_t v) { t.finalFilter = (int)std::clamp<int64_t>(v, 0, 4); } },
 	{ "post_aa", [](const TitleSettings &t) -> int64_t { return t.postAa; }, [](TitleSettings &t, int64_t v) { t.postAa = v == 1 ? 1 : 0; } },
+	{ "frame_generation", [](const TitleSettings &t) -> int64_t { return t.frameGen; }, [](TitleSettings &t, int64_t v) { t.frameGen = v ? 1 : 0; } },
+	{ "frame_generation_quality", [](const TitleSettings &t) -> int64_t { return t.frameGenQuality; },
+	  [](TitleSettings &t, int64_t v) { t.frameGenQuality = (int)std::clamp<int64_t>(v, 0, 2); } },
 	{ "sharpening", [](const TitleSettings &t) -> int64_t { return t.sharpening; }, [](TitleSettings &t, int64_t v) { t.sharpening = (int)std::clamp<int64_t>(v, 0, 3); } },
 	{ "vi_bilinear", [](const TitleSettings &t) -> int64_t { return t.viBilinear; }, [](TitleSettings &t, int64_t v) { t.viBilinear = (int)std::clamp<int64_t>(v, 0, 2); } },
 	{ "vi_aa", [](const TitleSettings &t) -> int64_t { return t.viAa; }, [](TitleSettings &t, int64_t v) { t.viAa = v != 0; } },
@@ -380,6 +398,7 @@ const Field kFields[] = {
 	{ "downsample", [](const TitleSettings &t) -> int64_t { return t.downsample; }, [](TitleSettings &t, int64_t v) { t.downsample = (int)std::clamp<int64_t>(v, 0, 3); } },
 	{ "vi_timing", [](const TitleSettings &t) -> int64_t { return t.viTiming; }, [](TitleSettings &t, int64_t v) { t.viTiming = v ? 1 : 0; } },
 	{ "cpu_timing", [](const TitleSettings &t) -> int64_t { return t.cpuTiming; }, [](TitleSettings &t, int64_t v) { t.cpuTiming = v ? 1 : 0; } },
+	{ "cpu_recompiler", [](const TitleSettings &t) -> int64_t { return t.cpuRecompiler; }, [](TitleSettings &t, int64_t v) { t.cpuRecompiler = v ? 1 : 0; } },
 	{ "idle_thread", [](const TitleSettings &t) -> int64_t { return t.idleThread; }, [](TitleSettings &t, int64_t v) { t.idleThread = v ? 1 : 0; } },
 	{ "rsp_parallel", [](const TitleSettings &t) -> int64_t { return t.rspParallel; },
 	  [](TitleSettings &t, int64_t v) { t.rspParallel = (int)std::clamp<int64_t>(v, 0, 2); } },
@@ -462,6 +481,8 @@ void TitleSettings::applyHdr() const
 	/* the picture: read when the game's renderer starts (rdp_init logs them) */
 	setenv("PSGOPHER_FINAL_FILTER", kFinalFilterWords[std::clamp(finalFilter, 0, 4)], 1);
 	setenv("PSGOPHER_POST_AA", postAa == 1 ? "fxaa" : "off", 1);
+	setenv("PSGOPHER_FRAMEGEN_MODE", frameGen ? "on" : "off", 1);
+	setenv("PSGOPHER_FRAMEGEN_QUALITY", frameGenQuality == 0 ? "performance" : frameGenQuality == 2 ? "best" : "balanced", 1);
 	{
 		static const char *const kSharpeningWords[] = { "off", "low", "medium", "high" };
 		setenv("PSGOPHER_SHARPENING", kSharpeningWords[std::clamp(sharpening, 0, 3)], 1);
@@ -492,6 +513,10 @@ void TitleSettings::applyHdr() const
 	say("rsp: %s", rspParallel == 2 ? "recompiler (each task on a second core, in ParaLLEl-RSP's recompiled code)"
 	               : rspParallel   ? "parallel (each task on a second core while the VR4300 goes on)"
 	                               : "original (Gopher64's bursts on the emulation thread)");
+	/* the VR4300: read when the game's CPU starts (cpu_jit.rs) */
+	setenv("PSGOPHER_CPU_JIT", cpuRecompiler ? "on" : "off", 1);
+	say("cpu: %s", cpuRecompiler ? "recompiler (straight-line code compiled, the rest through the interpreter's handlers)"
+	                             : "original (Gopher64's interpreter)");
 	/* each port's pak at the start: read when the PIF starts (pif.rs) */
 	{
 		static const char *const kPakWords[] = { "auto", "controller", "rumble", "none" };

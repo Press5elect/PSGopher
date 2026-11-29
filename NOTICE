@@ -34,7 +34,10 @@ term of GPL-3.0 section 7(b) that the author attribution be preserved:
   "Crux2 by Press5elect"    the virtual file layer (ps5/vfs, Crux2's ps5vfs by way of OGBox) and
                             the libc gaps (ps5/host/libc_gaps.c, Crux2's and OGBox's ps5_libc.c), the
                             elevation client's connection retry (ps5/elevation/elevation.cpp,
-                            ps5/tests/elevation), ps5/tools/build-profile-runtime.sh:
+                            ps5/tests/elevation), ps5/tools/build-profile-runtime.sh, frame
+                            generation (ps5/framegen: Crux2's ps5_compute_fx.*, its SPIR-V,
+                            ps5_framegen_pacer.h, make-compute-fx.sh and its shaders;
+                            ps5/tests/framegen/computefx_test.cpp):
                             the files whose header carries "keep the attribution "Crux2 by
                             Press5elect"".
 
@@ -54,7 +57,9 @@ RSP's Recompiler mode is ParaLLEl-RSP (Hans-Kristian Arntzen, MIT or LGPL-3.0, u
 licence in the title folder's licenses/MIT-ParaLLEl-RSP.txt) with GNU Lightning (the Free Software
 Foundation, Paulo César Pereira de Andrade et al, LGPL-3.0-or-later; licenses/LGPL-3.0-GNU-Lightning.txt),
 from github.com/Themaister/parallel-rsp at the pin in ps5/tools/fetch-parallel-rsp.sh, with
-PSGopher's changes in ps5/patches/parallel-rsp/ps5.patch. The sandbox elevation helper and its client in ps5/elevation:
+PSGopher's changes in ps5/patches/parallel-rsp/ps5.patch. Frame generation (ps5/framegen, Crux2's) runs
+AMD's FidelityFX SDK 2.3.0 optical flow (AMD, MIT; licenses/MIT-AMD-FidelityFX-SDK.txt) and carries
+NVIDIA Image Scaling v1.0.3 (NVIDIA, MIT; licenses/MIT-NVIDIA-Image-Scaling.txt). The sandbox elevation helper and its client in ps5/elevation:
 BlackBearReloaded's ps5-native-app-boilerplate (GPL-3.0-or-later; ps5/elevation/LICENSE). libsmb2
 (Ronnie Sahlberg, LGPL-2.1-or-later) and libnfs (Ronnie Sahlberg, LGPL-2.1-or-later and BSD),
 linked for the network shares. Dear ImGui (Omar Cornut, MIT), the front end's and the quick menu's

@@ -41,6 +41,8 @@ struct TitleSettings {
 	int finalFilter{ 0 };        // the final blit's filter (PSGOPHER_FINAL_FILTER): 0 sharp bilinear, 1 bilinear, 2 nearest,
 	                             // 3 bicubic (Catmull-Rom), 4 lanczos (3 lobes, anti-ringing)
 	int postAa{ 0 };             // post anti-aliasing at the screen's resolution (PSGOPHER_POST_AA): 0 off, 1 FXAA
+	int frameGen{ 0 };           // frame generation (Crux2's, FSR 3 optical flow): 0 off, 1 on (PSGOPHER_FRAMEGEN_MODE)
+	int frameGenQuality{ 1 };    // 0 performance, 1 balanced, 2 best (PSGOPHER_FRAMEGEN_QUALITY)
 	int sharpening{ 0 };         // sharpening, FidelityFX CAS (PSGOPHER_SHARPENING): 0 off, 1 low, 2 medium, 3 high
 	int viBilinear{ 0 };         // the video interface's bilinear scaling (PSGOPHER_VI_BILINEAR): 0 auto (off from 4x up), 1 on, 2 off
 	bool viAa{ true };           // the video interface's anti-aliasing (PSGOPHER_VI_AA)
@@ -55,6 +57,7 @@ struct TitleSettings {
 	int cpuTiming{ 0 };
 	int pak[4]{};                // each port's pak at the start: 0 auto (Gopher64's), 1 Controller Pak, 2 Rumble Pak, 3 none (PSGOPHER_PAKS)
 	int rspParallel{ 0 };        // 0 Original (Gopher64's RSP bursts on the emulation thread), 1 Parallel (each task on a second core), 2 Recompiler (Parallel, each task in ParaLLEl-RSP's recompiled code) (PSGOPHER_RSP_PARALLEL)
+	int cpuRecompiler{ 0 };      // 0 Original (Gopher64's VR4300 interpreter), 1 Recompiler (PSGopher's: straight-line code compiled, the rest through the interpreter's handlers) (PSGOPHER_CPU_JIT)
 	int idleThread{ 0 };         // 0 run an idle thread's osYieldThread loop, 1 skip it to the next event (PSGOPHER_IDLE_YIELD)
 	int viTiming{ 0 };           // 0 accurate (the field as the VI's registers give it), 1 compatible (a field shorter than a TV's lasts 1/60 s) (PSGOPHER_VI_TIMING)          // 0 accurate (the CPU's memory stalls charged), 1 fast (left out) (PSGOPHER_CPU_TIMING)          // 0 accurate (Gopher64's model of the RDP's speed), 1 instant (PSGOPHER_RDP_TIMING)     // the clock with Overclock N64 CPU on: 0 125 MHz (Gopher64's), 1 150, 2 187.5, 3 250, 4 281.25, 5 375, 6 468.75 (PSGOPHER_OVERCLOCK_HZ)
 	int downsample{ 0 };         // steps the upscaled picture is scaled down by, 0..3 (PSGOPHER_DOWNSAMPLE); SSAA

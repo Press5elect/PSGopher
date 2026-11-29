@@ -80,7 +80,11 @@ Each of these keeps its attribution term ("OGBox by Press5elect", "Crux2 by Pres
   - the RADV driver patch series;
   - the profile-guided build's runtime (`ps5/tools/build-profile-runtime.sh`);
   - the letter navigation's behaviour;
-  - the rules for the settings' words.
+  - the rules for the settings' words;
+  - frame generation (`ps5/framegen/`: `PS5ComputeFX::OpticalFlowFG`, its shaders and SPIR-V,
+    `PS5FrameGen::Pacer`, `make-compute-fx.sh`; `ps5/tests/framegen/computefx_test.cpp`), from
+    Crux2 v1.0.24 (d7c1f60), unchanged but for a volk include and its paths. PSGopher's own part is
+    the wiring into parallel-rdp's presentation (`render_frame` in the patch) and the settings.
 
 ## What is not PSGopher's own
 
@@ -105,6 +109,9 @@ title folder's `licenses/`. This file claims none of it. Among it:
   MIT).
 - **AMD FidelityFX CAS** (Advanced Micro Devices, MIT): the Sharpening row's algorithm, ported from
   `ffx-cas/ffx_cas.h` 1.20190610 (GPUOpen-Effects/FidelityFX-CAS) to `ps5/shaders/psgopher_cas.frag`.
+- **AMD FidelityFX SDK 2.3.0** (Advanced Micro Devices, MIT): the optical flow frame generation runs
+  (`ps5/framegen/third_party/fidelityfx`, by way of Crux2); **NVIDIA Image Scaling** v1.0.3 (NVIDIA,
+  MIT; `ps5/framegen/third_party/nis`, carried with Crux2's module, not used by PSGopher yet).
 - **NVIDIA FXAA 3.11** (Timothy Lottes, NVIDIA; BSD 3-clause as `FXAA3_11.h` carries it in NVIDIA's
   GameWorks Graphics Samples, SDK v3.00): the Post Anti-Aliasing row's algorithm, ported to
   `ps5/shaders/psgopher_fxaa.frag`.

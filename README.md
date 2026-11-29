@@ -76,6 +76,12 @@ not included: choose your 4 MB dump of it in BENCH > Emulation > 64DD IPL (✕),
   - **Sharpening**: Off (the default), Low, Medium or High (AMD FidelityFX Contrast Adaptive
     Sharpening), at the screen's resolution after Post Anti-Aliasing; with HDR on, before the picture
     is made into HDR10. Neither applies with the CRT shader.
+  - **Frame Generation**: Off (the default) or On, and **Frame Generation Quality** (Performance,
+    Balanced, Best): for a game that draws 30 or 20 pictures a second, the pictures between its own
+    are made (Crux2's frame generation: AMD FSR 3's optical flow and Crux2's passes), so movement is
+    smooth at 60. While it makes them everything is shown one refresh later; fast movement in front of
+    something else can leave a faint double image; after a cut nothing is made. A game at 60 is left
+    as it is.
   - **Downsampling**: Off, 1/2, 1/4 or 1/8: the upscaled picture scaled down by that much, never below
     the original size. SSAA downscaling, when on, always scales down all the way.
   - **VI Bilinear** (Auto: off at 4x and 8x, on at 1x and 2x; On; Off), **VI Anti-Aliasing**,

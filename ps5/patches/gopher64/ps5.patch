@@ -50,7 +50,7 @@ index cdbc25b..e56a765 100644
  inherits = "release"
  debug = true
 diff --git a/build.rs b/build.rs
-index d4bd4a1..f4f3873 100644
+index d4bd4a1..a6346d9 100644
 --- a/build.rs
 +++ b/build.rs
 @@ -1,4 +1,22 @@
@@ -92,7 +92,7 @@ index d4bd4a1..f4f3873 100644
  
      let mut retroachievements_build = cc::Build::new();
      retroachievements_build
-@@ -129,6 +142,11 @@ fn main() {
+@@ -129,6 +142,22 @@ fn main() {
          panic!("unknown arch")
      };
  
@@ -100,11 +100,22 @@ index d4bd4a1..f4f3873 100644
 +    if std::env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("sie") {
 +        rdp_build.define("PSGOPHER", None);
 +    }
++    // PSGopher: frame generation (Crux2's PS5ComputeFX::OpticalFlowFG and its pacer), built when
++    // PSGOPHER_FRAMEGEN names its folder (ps5/framegen)
++    println!("cargo::rerun-if-env-changed=PSGOPHER_FRAMEGEN");
++    if let Ok(dir) = std::env::var("PSGOPHER_FRAMEGEN") {
++        println!("cargo::rerun-if-changed={dir}");
++        rdp_build
++            .define("PSGOPHER_FRAMEGEN", None)
++            .define("PS5_COMPUTE_FX_VOLK", None)
++            .include(&dir)
++            .file(format!("{dir}/ps5_compute_fx.cpp"));
++    }
 +
      volk_build.flag(opt_flag);
      rdp_build.flag(opt_flag);
      simd_build.flag(opt_flag);
-@@ -163,6 +181,10 @@ fn main() {
+@@ -163,6 +192,10 @@ fn main() {
      rdp_build.compile("parallel-rdp");
      retroachievements_build.compile("retroachievements");
  
@@ -115,7 +126,7 @@ index d4bd4a1..f4f3873 100644
      let out_path = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
  
      let mut retroachievements_builder = bindgen::Builder::default()
-@@ -211,8 +233,12 @@ fn main() {
+@@ -211,8 +244,12 @@ fn main() {
          .allowlist_function("rdp_onscreen_message")
          .allowlist_function("rdp_check_callback")
          .allowlist_function("rdp_check_rdram")
@@ -128,7 +139,7 @@ index d4bd4a1..f4f3873 100644
          .allowlist_function("rdp_load_state")
          .allowlist_function("rdp_idle")
          .allowlist_function("rdp_set_fps")
-@@ -315,3 +341,52 @@ fn main() {
+@@ -315,3 +352,52 @@ fn main() {
          println!("cargo:rustc-cfg=ra_hardcore_enabled");
      }
  }
@@ -182,10 +193,10 @@ index d4bd4a1..f4f3873 100644
 +    println!("cargo::rustc-cfg=psgopher_rsp_jit");
 +}
 diff --git a/parallel-rdp/interface.cpp b/parallel-rdp/interface.cpp
-index b741e0d..3c46851 100644
+index b741e0d..a33d87c 100644
 --- a/parallel-rdp/interface.cpp
 +++ b/parallel-rdp/interface.cpp
-@@ -20,6 +20,118 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+@@ -20,6 +20,126 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
  
  using namespace Vulkan;
  
@@ -209,6 +220,14 @@ index b741e0d..3c46851 100644
 +static void psgopher_overlay_release();
 +static void psgopher_hdr_release();
 +static void psgopher_post_release();
++#ifdef PSGOPHER_FRAMEGEN
++// Crux2's frame generation (ps5/framegen): its pictures between the game's own
++#include "ps5_compute_fx.h"
++#include "ps5_framegen_pacer.h"
++static void psgopher_framegen_release();
++template <typename Word> static void psgopher_framegen_settings(Word word);
++static uint32_t psgopher_vi_origin; // the last VI origin register written: a new value, a new picture
++#endif
 +// PSGopher (PS5): the title's log (ps5/host/platform.c: the boot log and klog)
 +extern "C" void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
 +#define psgopher_say say
@@ -304,7 +323,7 @@ index b741e0d..3c46851 100644
  #define DP_STATUS_XBUS_DMA 0x01
  #define DP_STATUS_FREEZE 0x02
  #define DP_STATUS_FLUSH 0x04
-@@ -243,6 +355,77 @@ static bool texture_load_snapshot_filter(uint32_t address, uint32_t length) {
+@@ -243,6 +363,77 @@ static bool texture_load_snapshot_filter(uint32_t address, uint32_t length) {
    return false;
  }
  
@@ -382,7 +401,7 @@ index b741e0d..3c46851 100644
  static TTF_Font *message_font;
  static std::queue<Message> messages;
  
-@@ -427,6 +610,36 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
+@@ -427,6 +618,36 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
      case USER_EVENT_FAST_FORWARD:
        callback.enable_speedlimiter = !callback.enable_speedlimiter;
        break;
@@ -419,7 +438,7 @@ index b741e0d..3c46851 100644
      default:
        break;
      }
-@@ -459,6 +672,62 @@ JoystickEvent get_joystick_event() {
+@@ -459,6 +680,65 @@ JoystickEvent get_joystick_event() {
  
  void rdp_idle() { processor->idle(); }
  
@@ -453,6 +472,9 @@ index b741e0d..3c46851 100644
 +  psg_picture.crop_overscan = crop >= 16 ? 16 : crop >= 8 ? 8 : 0;
 +  psg_picture.downsample = unsigned(std::clamp(atoi(word("PSGOPHER_DOWNSAMPLE", "0")), 0, 3));
 +  psg_picture.bob = strcmp(word("PSGOPHER_DEINTERLACE", "bob"), "blend") != 0;
++#ifdef PSGOPHER_FRAMEGEN
++  psgopher_framegen_settings(word);
++#endif
 +  static const char *const filters[] = {"sharp bilinear", "bilinear", "nearest", "bicubic", "lanczos"};
 +  static const char *const sharpenings[] = {"off", "low (CAS sharpness 0)", "medium (CAS sharpness 0.5)", "high (CAS sharpness 1)"};
 +  psgopher_say("video: post anti-aliasing %s, sharpening %s%s", psg_picture.post_aa ? "FXAA" : "off",
@@ -482,7 +504,7 @@ index b741e0d..3c46851 100644
  static void rdp_new_processor() {
    RDP::CommandProcessorFlags flags =
        RDP::COMMAND_PROCESSOR_FLAG_HOST_VISIBLE_HIDDEN_RDRAM_BIT |
-@@ -480,6 +749,14 @@ static void rdp_new_processor() {
+@@ -480,6 +760,14 @@ static void rdp_new_processor() {
    processor = new RDP::CommandProcessor(wsi->get_device(), gfx_info.RDRAM, 0,
                                          gfx_info.RDRAM_SIZE,
                                          gfx_info.RDRAM_SIZE / 2, flags);
@@ -497,7 +519,7 @@ index b741e0d..3c46851 100644
    g_tmem = processor->get_tmem();
    if (!g_tmem) {
      LOGE("Failed to get tmem\n");
-@@ -496,6 +773,28 @@ static void rdp_new_processor() {
+@@ -496,6 +784,28 @@ static void rdp_new_processor() {
  
    synchronous_rdram_uploads =
        single_threaded && !processor->is_rdram_host_coherent();
@@ -526,7 +548,7 @@ index b741e0d..3c46851 100644
    // Staging uploads that run on this thread cannot race CPU writes, so track
    // the blocks the GPU may write within each readback page in that mode.
    rdram_tracker.reset(gfx_info.RDRAM_SIZE,
-@@ -547,10 +846,24 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+@@ -547,10 +857,24 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
    }
  
    gfx_info = _gfx_info;
@@ -551,7 +573,7 @@ index b741e0d..3c46851 100644
    } else {
      fragment_spirv = plain_fragment_spirv;
      fragment_size = sizeof(plain_fragment_spirv);
-@@ -575,13 +888,29 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+@@ -575,13 +899,29 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
      rdp_close();
      return false;
    }
@@ -581,7 +603,7 @@ index b741e0d..3c46851 100644
  
    if (!processor->device_is_supported()) {
      LOGE("Failed to init parallel-rdp processor.\n");
-@@ -606,6 +935,16 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+@@ -606,6 +946,16 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
  
    callback.emu_running = true;
    callback.enable_speedlimiter = true;
@@ -598,7 +620,7 @@ index b741e0d..3c46851 100644
    callback.paused = false;
    callback.save_state_slot = save_state_slot;
    crop_letterbox = false;
-@@ -642,6 +981,11 @@ void rdp_close() {
+@@ -642,6 +992,14 @@ void rdp_close() {
      TTF_CloseFont(achievement_challenge_indicator_font);
      achievement_challenge_indicator_font = nullptr;
    }
@@ -606,11 +628,14 @@ index b741e0d..3c46851 100644
 +  psgopher_hdr_release();
 +  psgopher_post_release();
 +  psgopher_overlay_release();
++#ifdef PSGOPHER_FRAMEGEN
++  psgopher_framegen_release();
++#endif
 +#endif
    if (processor) {
      delete processor;
      processor = nullptr;
-@@ -733,9 +1077,392 @@ static uint32_t pop_message_callback(void *userdata, SDL_TimerID timerID,
+@@ -733,9 +1091,562 @@ static uint32_t pop_message_callback(void *userdata, SDL_TimerID timerID,
    return 0;
  }
  
@@ -748,6 +773,176 @@ index b741e0d..3c46851 100644
 +  psg_post.a.reset();
 +  psg_post.b.reset();
 +}
++
++#ifdef PSGOPHER_FRAMEGEN
++// Frame generation (BENCH > Video, Frame Generation; off by default: PSGOPHER_FRAMEGEN_MODE).
++// Crux2's (Press5elect): a game that draws 30 (or 20) pictures a second shows each for two (or
++// three) VIs, and the repeats are replaced by pictures made between the last two new ones by
++// PS5ComputeFX::OpticalFlowFG (AMD's FSR 3 optical flow and Crux2's passes, ps5/framegen); which
++// picture goes out at each VI, and when between the two, is Crux2's PS5FrameGen::Pacer. A new
++// picture is a new VI origin (the game handed over another framebuffer). Everything is shown a VI
++// later than without while pictures are made; a game at 60 is left as it is.
++static struct {
++  bool on = false;
++  PS5ComputeFX::Quality quality = PS5ComputeFX::Quality::Balanced;
++  PS5ComputeFX::OpticalFlowFG flow;
++  bool failed = false;
++  PS5FrameGen::Pacer pacer;
++  Vulkan::ImageHandle frames[2]; // copies of the last two new pictures
++  unsigned newest = 0, count = 0;
++  Vulkan::ImageHandle out;       // the picture made
++  bool out_written = false;      // (UNDEFINED until the first record)
++  uint32_t last_origin = 0;
++  uint64_t made = 0, own = 0;
++  uint32_t said = ~0u, says = 0;
++} psg_fg;
++
++// the settings (rdp_init, with its word() reader)
++template <typename Word> static void psgopher_framegen_settings(Word word) {
++    psg_fg.on = !strcmp(word("PSGOPHER_FRAMEGEN_MODE", "off"), "on");
++    const char *q = word("PSGOPHER_FRAMEGEN_QUALITY", "balanced");
++    psg_fg.quality = !strcmp(q, "performance") ? PS5ComputeFX::Quality::Performance
++                     : !strcmp(q, "best")      ? PS5ComputeFX::Quality::Best
++                                               : PS5ComputeFX::Quality::Balanced;
++    psg_fg.failed = false;
++    psg_fg.said = ~0u;
++    psg_fg.says = 0;
++    psgopher_say("video: frame generation %s", psg_fg.on ? (q[0] == 'p' ? "on (Crux2's: FSR 3 optical flow, performance)"
++                                                           : q[0] == 'b' && q[1] == 'e' ? "on (Crux2's: FSR 3 optical flow, best)"
++                                                                         : "on (Crux2's: FSR 3 optical flow, balanced)")
++                                                  : "off");
++}
++
++static void psgopher_framegen_release() {
++  if (psg_fg.flow.IsCreated()) {
++    if (wsi)
++      wsi->get_device().wait_idle();
++    psg_fg.flow.Destroy();
++  }
++  for (auto &f : psg_fg.frames)
++    f.reset();
++  psg_fg.out.reset();
++  psg_fg.count = 0;
++  psg_fg.pacer.Reset();
++  if (psg_fg.own)
++    psgopher_say("video: frame generation made %llu pictures between the game's %llu",
++                 (unsigned long long)psg_fg.made, (unsigned long long)psg_fg.own);
++  psg_fg.made = psg_fg.own = 0;
++}
++
++// The picture to show at this VI: the game's own (image), the newest of its pictures kept, or one
++// made between the last two
++static Vulkan::ImageHandle psgopher_framegen(Vulkan::Device &device, Vulkan::ImageHandle image) {
++  if (!psg_fg.on || psg_fg.failed || !image) {
++    psg_fg.count = 0;
++    psg_fg.pacer.Reset();
++    return image;
++  }
++  const bool came = psgopher_vi_origin != psg_fg.last_origin;
++  psg_fg.last_origin = psgopher_vi_origin;
++  const bool fresh = psg_fg.pacer.Vsync(came);
++  const unsigned w = image->get_width(), h = image->get_height();
++  if (psg_fg.frames[0] && (psg_fg.frames[0]->get_width() != w || psg_fg.frames[0]->get_height() != h ||
++                           psg_fg.frames[0]->get_format() != image->get_format())) {
++    // another size (a new video mode): what was kept is of no use, the flow is made again
++    device.wait_idle();
++    psg_fg.flow.Destroy();
++    for (auto &f : psg_fg.frames)
++      f.reset();
++    psg_fg.out.reset();
++    psg_fg.count = 0;
++    psg_fg.pacer.Reset();
++  }
++  if (!psg_fg.frames[0]) {
++    auto info = Vulkan::ImageCreateInfo::immutable_2d_image(w, h, image->get_format());
++    info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++    info.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
++    for (auto &f : psg_fg.frames)
++      f = device.create_image(info);
++    auto out = Vulkan::ImageCreateInfo::immutable_2d_image(w, h, VK_FORMAT_R8G8B8A8_UNORM);
++    out.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
++    out.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
++    out.layout = Vulkan::ImageLayout::General;
++    psg_fg.out = device.create_image(out);
++    psg_fg.out_written = false;
++    PS5ComputeFX::Device d;
++    d.physicalDevice = device.get_physical_device();
++    d.device = device.get_device();
++    d.framesInFlight = std::max(3u, device.get_num_frame_contexts());
++    if (!psg_fg.frames[0] || !psg_fg.frames[1] || !psg_fg.out ||
++        !psg_fg.flow.Create(d, w, h, VK_FORMAT_R8G8B8A8_UNORM, psg_fg.quality)) {
++      psgopher_say("video: frame generation could not be made (%s): off", psg_fg.flow.LastError());
++      psg_fg.failed = true;
++      return image;
++    }
++    psgopher_say("video: frame generation works on %ux%u (the flow at %ux%u, %u levels, %.1f MB)", w, h,
++                 psg_fg.flow.FlowWidth(), psg_fg.flow.FlowHeight(), psg_fg.flow.Levels(),
++                 double(psg_fg.flow.MemoryBytes()) / 1048576.0);
++  }
++  auto cmd = device.request_command_buffer();
++  if (fresh) {
++    // the new picture over the older kept one (the last record read it)
++    psg_fg.own++;
++    psg_fg.newest ^= 1;
++    auto &dst = *psg_fg.frames[psg_fg.newest];
++    cmd->image_barrier(dst, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++                       VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, VK_PIPELINE_STAGE_2_COPY_BIT,
++                       VK_ACCESS_2_TRANSFER_WRITE_BIT);
++    cmd->image_barrier(*image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                       VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
++                       VK_ACCESS_2_TRANSFER_READ_BIT);
++    cmd->copy_image(dst, *image);
++    cmd->image_barrier(*image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
++                       VK_PIPELINE_STAGE_2_COPY_BIT, 0, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
++                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
++    cmd->image_barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
++                       VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
++                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
++                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
++    psg_fg.count = std::min(psg_fg.count + 1, 2u);
++  }
++  const bool making = psg_fg.count == 2 && psg_fg.pacer.Makes(1);
++  const uint32_t says = making ? psg_fg.pacer.period : 0;
++  if (says != psg_fg.said && psg_fg.says < 24) {
++    psg_fg.said = says;
++    psg_fg.says++;
++    if (making)
++      psgopher_say("video: frame generation: the game shows a new picture every %u VI(s); %u made between each two",
++                   psg_fg.pacer.period, psg_fg.pacer.period - 1);
++    else
++      psgopher_say("video: frame generation: nothing to make (a new picture every VI, or the game stands still)");
++  }
++  Vulkan::ImageHandle shown = image;
++  if (making) {
++    const float t = psg_fg.pacer.Time(0, 1);
++    if (t < 1.0f) {
++      // (the made picture was read by the last VI's blit: wait for that before it is written)
++      cmd->image_barrier(*psg_fg.out, psg_fg.out_written ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED,
++                         VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
++                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
++                         VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
++      PS5ComputeFX::FrameGenInput in;
++      in.previous = psg_fg.frames[psg_fg.newest ^ 1]->get_view().get_view().view;
++      in.current = psg_fg.frames[psg_fg.newest]->get_view().get_view().view;
++      in.output = psg_fg.out->get_view().get_view().view;
++      in.t = t;
++      in.showCurrentOnCut = true;
++      if (psg_fg.flow.Record(cmd->get_command_buffer(), in)) {
++        psg_fg.out_written = true;
++        psg_fg.made++;
++        shown = psg_fg.out;
++      } else {
++        psgopher_say("video: frame generation failed (%s): off", psg_fg.flow.LastError());
++        psg_fg.failed = true;
++      }
++    } else {
++      shown = psg_fg.frames[psg_fg.newest];
++    }
++  }
++  device.submit(cmd);
++  return shown;
++}
++#endif
 +
 +// a layer the pass before drew, for the next pass to read
 +static void psgopher_layer_read(Vulkan::CommandBuffer &cmd, Vulkan::Image &image) {
@@ -1003,7 +1198,7 @@ index b741e0d..3c46851 100644
    options.blend_previous_frame = !gfx_info.ssaa;
    options.upscale_deinterlacing = gfx_info.ssaa;
    if (gfx_info.ssaa) {
-@@ -754,6 +1481,7 @@ static void render_frame(Vulkan::Device &device) {
+@@ -754,6 +1665,7 @@ static void render_frame(Vulkan::Device &device) {
        break;
      }
    }
@@ -1011,7 +1206,7 @@ index b741e0d..3c46851 100644
  
    if (crop_letterbox && gfx_info.widescreen) {
      options.crop_rect.enable = true;
-@@ -765,8 +1493,25 @@ static void render_frame(Vulkan::Device &device) {
+@@ -765,8 +1677,28 @@ static void render_frame(Vulkan::Device &device) {
        options.crop_rect.bottom = 30;
      }
    }
@@ -1034,10 +1229,13 @@ index b741e0d..3c46851 100644
 +#ifdef PSGOPHER
 +  psgopher_log_picture(image, gfx_info.upscale, psgopher_display_divisor());
 +#endif
++#ifdef PSGOPHER_FRAMEGEN
++  image = psgopher_framegen(device, image);
++#endif
  
    Vulkan::ResourceLayout vertex_layout = {};
    Vulkan::ResourceLayout fragment_layout = {};
-@@ -776,16 +1521,107 @@ static void render_frame(Vulkan::Device &device) {
+@@ -776,16 +1708,107 @@ static void render_frame(Vulkan::Device &device) {
      fragment_layout.push_constant_size = sizeof(Push);
  
    // This request is cached.
@@ -1145,7 +1343,7 @@ index b741e0d..3c46851 100644
  
      cmd->set_program(program);
  
-@@ -800,7 +1636,11 @@ static void render_frame(Vulkan::Device &device) {
+@@ -800,7 +1823,11 @@ static void render_frame(Vulkan::Device &device) {
      if (image) {
        calculate_viewport(&vp.x, &vp.y, &vp.width, &vp.height,
                           image->get_height() /
@@ -1157,7 +1355,7 @@ index b741e0d..3c46851 100644
  
        if (gfx_info.crt) {
          // Set shader parameters
-@@ -813,13 +1653,39 @@ static void render_frame(Vulkan::Device &device) {
+@@ -813,13 +1840,39 @@ static void render_frame(Vulkan::Device &device) {
          cmd->push_constants(&push, 0, sizeof(push));
        }
  
@@ -1183,7 +1381,7 @@ index b741e0d..3c46851 100644
        // Draws fullscreen quad using oversized triangle.
        cmd->draw(3);
 +#endif
-+    }
+     }
 +#ifdef PSGOPHER
 +    if (hdr10) { // the messages into their own layer
 +      cmd->end_render_pass();
@@ -1192,12 +1390,12 @@ index b741e0d..3c46851 100644
 +      cmd->set_opaque_state();
 +      cmd->set_depth_test(false, false);
 +      cmd->set_cull_mode(VK_CULL_MODE_NONE);
-     }
++    }
 +#endif
      if (!messages.empty()) {
        Message *message = &messages.front();
        if (!message->image) {
-@@ -846,17 +1712,48 @@ static void render_frame(Vulkan::Device &device) {
+@@ -846,17 +1899,52 @@ static void render_frame(Vulkan::Device &device) {
      if (messages.empty() && display_fps && fps_image) {
        draw_fps(cmd, vp);
      }
@@ -1234,6 +1432,10 @@ index b741e0d..3c46851 100644
 +#ifdef PSGOPHER
 +  if (RDP::VIRegister(reg) == RDP::VIRegister::Control)
 +    psgopher_vi_control = value;
++#ifdef PSGOPHER_FRAMEGEN
++  if (RDP::VIRegister(reg) == RDP::VIRegister::Origin)
++    psgopher_vi_origin = value;
++#endif
 +#endif
    processor->set_vi_register(RDP::VIRegister(reg), value);
  }
@@ -1246,7 +1448,7 @@ index b741e0d..3c46851 100644
    auto &device = wsi->get_device();
    render_frame(device);
  }
-@@ -870,9 +1767,53 @@ void rdp_update_screen() {
+@@ -870,9 +1958,53 @@ void rdp_update_screen() {
    void *android_pointer = SDL_GetPointerProperty(
        props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
    if (android_pointer && wsi_platform->is_surface_valid()) {
@@ -1300,7 +1502,7 @@ index b741e0d..3c46851 100644
  #ifdef __ANDROID__
    } else {
      SDL_PumpEvents();
-@@ -904,9 +1845,15 @@ void rdp_check_rdram(uint32_t address, uint32_t length, bool write) {
+@@ -904,9 +2036,15 @@ void rdp_check_rdram(uint32_t address, uint32_t length, bool write) {
    if (stamp <= completed)
      return;
    // Signal the queued commands if they haven't been submitted yet.
@@ -1316,7 +1518,7 @@ index b741e0d..3c46851 100644
  }
  
  size_t rdp_state_size() {
-@@ -933,6 +1880,56 @@ void rdp_save_state(uint8_t *state) {
+@@ -933,6 +2071,56 @@ void rdp_save_state(uint8_t *state) {
           &snapshot, sizeof(snapshot));
  }
  
@@ -1373,7 +1575,7 @@ index b741e0d..3c46851 100644
  void rdp_load_state(GFX_INFO _gfx_info, const uint8_t *state,
                      size_t state_size) {
    gfx_info = _gfx_info;
-@@ -956,6 +1953,11 @@ void rdp_load_state(GFX_INFO _gfx_info, const uint8_t *state,
+@@ -956,6 +2144,11 @@ void rdp_load_state(GFX_INFO _gfx_info, const uint8_t *state,
               processor->get_hidden_rdram_size(),
           sizeof(snapshot));
    processor->load_render_state(snapshot);
@@ -1385,7 +1587,7 @@ index b741e0d..3c46851 100644
  }
  
  static void push_onscreen_message(void *data) {
-@@ -987,8 +1989,12 @@ static const uint64_t RDP_SCANLINE_CLOCKS = 16;
+@@ -987,8 +2180,12 @@ static const uint64_t RDP_SCANLINE_CLOCKS = 16;
  static const uint64_t RDP_SYNC_CLOCKS = 50;
  
  // RDP clocks (62.5 MHz) to CPU cycles (93.75 MHz)
@@ -1399,7 +1601,7 @@ index b741e0d..3c46851 100644
  }
  
  static uint64_t rdp_pixel_clocks(uint64_t pixels) {
-@@ -1075,51 +2081,10 @@ void rdp_translate_busy_until(uint64_t old_count, uint64_t new_count) {
+@@ -1075,51 +2272,10 @@ void rdp_translate_busy_until(uint64_t old_count, uint64_t new_count) {
    rdp_device.busy_until = new_count + remaining;
  }
  
@@ -1454,7 +1656,7 @@ index b741e0d..3c46851 100644
    while (rdp_device.cmd_cur - rdp_device.cmd_ptr < 0) {
      uint32_t w1 = rdp_device.cmd_data[2 * rdp_device.cmd_cur];
      uint32_t w2 = rdp_device.cmd_data[2 * rdp_device.cmd_cur + 1];
-@@ -1137,7 +2102,7 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1137,7 +2293,7 @@ uint64_t rdp_process_commands(uint64_t now) {
                                   &rdp_device.cmd_data[2 * rdp_device.cmd_cur]);
  
      if (command >= 0x26 && command <= 0x29) { // Sync{Load,Pipe,Tile,Full}
@@ -1463,7 +1665,7 @@ index b741e0d..3c46851 100644
      } else if (command >= 0x08 && command <= 0x0F) {
        rdp_add_busy(RDP_PRIMITIVE_SETUP_CLOCKS +
                     rdp_pixel_clocks(rdp_triangle_pixels(
-@@ -1205,7 +2170,19 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1205,7 +2361,19 @@ uint64_t rdp_process_commands(uint64_t now) {
        break;
      case RDP::Op::SetTextureImage:
        rdp_device.frame_buffer_info.texture_pixel_size = (w1 >> 19) & 0x3;
@@ -1471,19 +1673,19 @@ index b741e0d..3c46851 100644
 +      if (rdp_threaded)
 +        rdp_texture_image = {w2 & 0x00ffffffu, (w1 & 0x3ffu) + 1, (w1 >> 19) & 3u};
 +#endif
-+      break;
+       break;
 +#ifdef PSGOPHER
 +    case RDP::Op::LoadTLut:
 +    case RDP::Op::LoadTile:
 +    case RDP::Op::LoadBlock:
 +      if (rdp_threaded)
 +        mark_texture_load(RDP::Op(command), w1, w2);
-       break;
++      break;
 +#endif
      case RDP::Op::SetScissor: {
        uint32_t upper_left_x = ((w1 >> 12) & 0xFFF) >> 2;
        uint32_t upper_left_y = (w1 & 0xFFF) >> 2;
-@@ -1233,8 +2210,12 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1233,8 +2401,12 @@ uint64_t rdp_process_commands(uint64_t now) {
        rdp_device.frame_buffer_info.depth_update =
            depth_allowed && (w2 & (1u << 5));
      } break;
@@ -1497,7 +1699,7 @@ index b741e0d..3c46851 100644
        // SyncFull itself adds RDP_SYNC_CLOCKS, so busy_until > now here
        interrupt_timer = rdp_device.busy_until - now;
        break;
-@@ -1252,6 +2233,104 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1252,6 +2424,104 @@ uint64_t rdp_process_commands(uint64_t now) {
    return interrupt_timer;
  }
  
@@ -1602,7 +1804,7 @@ index b741e0d..3c46851 100644
  static void rdp_set_fps_callback(void *userdata) {
    FPS_DATA *data = (FPS_DATA *)userdata;
    if (!wsi) {
-@@ -1264,7 +2343,21 @@ static void rdp_set_fps_callback(void *userdata) {
+@@ -1264,7 +2534,21 @@ static void rdp_set_fps_callback(void *userdata) {
    delete data;
  }
  
@@ -3060,18 +3262,19 @@ index 0000000..3039335
 +    0x00000056, 0x0003003e, 0x0000004e, 0x00000057, 0x000100fd, 0x00010038,
 +};
 diff --git a/src/device.rs b/src/device.rs
-index ced2472..1a92a65 100644
+index ced2472..72b81d4 100644
 --- a/src/device.rs
 +++ b/src/device.rs
-@@ -27,6 +27,7 @@ pub mod cop1;
+@@ -27,6 +27,8 @@ pub mod cop1;
  pub mod cop2;
  pub mod cpu;
  pub mod cpu_instructions;
++pub mod cpu_jit;
 +pub mod dd;
  pub mod events;
  pub mod exceptions;
  pub mod fpu_instructions;
-@@ -40,6 +41,7 @@ pub mod rdram;
+@@ -40,6 +42,7 @@ pub mod rdram;
  pub mod ri;
  pub mod rsp_cpu;
  pub mod rsp_interface;
@@ -3079,7 +3282,7 @@ index ced2472..1a92a65 100644
  pub mod rsp_su_instructions;
  pub mod rsp_vu_instructions;
  pub mod si;
-@@ -47,12 +49,31 @@ pub mod tlb;
+@@ -47,12 +50,31 @@ pub mod tlb;
  pub mod unmapped;
  pub mod vi;
  
@@ -3111,7 +3314,7 @@ index ced2472..1a92a65 100644
  ) {
      device.cpu.overclock = game_settings.overclock;
      if game_settings.disable_expansion_pak {
-@@ -63,7 +84,17 @@ pub fn run_game(
+@@ -63,7 +85,17 @@ pub fn run_game(
          device.ui.savestate.load_state = true;
      }
  
@@ -3130,7 +3333,7 @@ index ced2472..1a92a65 100644
  
      // rdram pointer is shared with parallel-rdp and retroachievements
      rdram::init(device);
-@@ -74,11 +105,8 @@ pub fn run_game(
+@@ -74,11 +106,8 @@ pub fn run_game(
  
      // must be after video init
      if let Some(netplay_config) = &netplay_config {
@@ -3144,7 +3347,7 @@ index ced2472..1a92a65 100644
          if device.netplay.is_none() {
              ui::input::close(&mut device.ui);
              ui::audio::close(&mut device.ui);
-@@ -91,7 +119,8 @@ pub fn run_game(
+@@ -91,7 +120,8 @@ pub fn run_game(
  
      // must be after video init
      let (discord_watch_tx, discord_handle) = if ra_config.enabled && device.netplay.is_none() {
@@ -3154,7 +3357,7 @@ index ced2472..1a92a65 100644
      } else {
          (None, None)
      };
-@@ -113,18 +142,17 @@ pub fn run_game(
+@@ -113,18 +143,18 @@ pub fn run_game(
      ui::storage::format_saves(device);
  
      if !retroachievements::get_hardcore() {
@@ -3167,6 +3370,7 @@ index ced2472..1a92a65 100644
      }
  
 +    dd::start(device);
++    cpu_jit::init(); // (PSGopher: the VR4300's recompiler, PSGOPHER_CPU_JIT; off by default)
      cpu::run(device);
 +    rsp_parallel::join(device); // (PSGopher: a task on the worker finished before the game ends)
  
@@ -3177,7 +3381,7 @@ index ced2472..1a92a65 100644
  
      if let Some(netplay) = &mut device.netplay {
          netplay::close(netplay);
-@@ -284,6 +312,8 @@ pub struct Device {
+@@ -284,6 +314,8 @@ pub struct Device {
      pub vru: controller::vru::Vru,
      pub transferpaks: [controller::transferpak::TransferPak; 4],
      pub cheats: cheats::Cheats,
@@ -3186,7 +3390,7 @@ index ced2472..1a92a65 100644
  }
  
  pub fn zero_m128i() -> __m128i {
-@@ -311,6 +341,9 @@ impl Device {
+@@ -311,6 +343,9 @@ impl Device {
              dst.clone_state_from(src);
          }
          self.cheats.clone_from(&device.cheats);
@@ -3196,7 +3400,7 @@ index ced2472..1a92a65 100644
      }
  
      pub fn new(with_ui: bool) -> Box<Device> {
-@@ -401,6 +434,8 @@ impl Device {
+@@ -401,6 +436,8 @@ impl Device {
                  }; events::EVENT_TYPE_COUNT],
                  next_event_count: u64::MAX,
                  next_event: events::EVENT_TYPE_NONE,
@@ -3205,7 +3409,7 @@ index ced2472..1a92a65 100644
              },
              pif: pif::Pif {
                  rom: [0; 1984],
-@@ -468,6 +503,7 @@ impl Device {
+@@ -468,6 +505,7 @@ impl Device {
                          func: rsp_su_instructions::reserved,
                          opcode: 0,
                          instruction_type: rsp_cpu::InstructionType::Su,
@@ -3213,7 +3417,7 @@ index ced2472..1a92a65 100644
                      }; 0x1000 / 4],
                      last_instruction_type: rsp_cpu::InstructionType::Su,
                      instruction_type: rsp_cpu::InstructionType::Su,
-@@ -511,6 +547,7 @@ impl Device {
+@@ -511,6 +549,7 @@ impl Device {
                  last_status_value: None,
                  run_after_dma: false,
                  pending_status: 0,
@@ -3221,7 +3425,7 @@ index ced2472..1a92a65 100644
                  fifo: [rsp_interface::RspDma {
                      dir: rsp_interface::DmaDir::None,
                      length: 0,
-@@ -571,6 +608,7 @@ impl Device {
+@@ -571,6 +610,7 @@ impl Device {
                  boot: true,
                  enabled: false,
              },
@@ -3230,7 +3434,7 @@ index ced2472..1a92a65 100644
      }
  }
 diff --git a/src/device/cache.rs b/src/device/cache.rs
-index f2ae41e..1c009c5 100644
+index f2ae41e..2888ec4 100644
 --- a/src/device/cache.rs
 +++ b/src/device/cache.rs
 @@ -1,6 +1,9 @@
@@ -3287,12 +3491,13 @@ index f2ae41e..1c009c5 100644
      for i in 0..8 {
          device.memory.memory_map_write[(cache_address >> 16) as usize](
              device,
-@@ -41,13 +69,24 @@ pub fn icache_writeback(device: &mut device::Device, line_index: usize) {
+@@ -41,13 +69,25 @@ pub fn icache_writeback(device: &mut device::Device, line_index: usize) {
  }
  
  pub fn icache_fill(device: &mut device::Device, line_index: usize, phys_address: u64) {
 -    device::cop0::add_cycles(device, 8);
 +    device.cpu.icache_fetch_tag = 0; // the line changes (PSGopher: cpu.rs's fetch fast path)
++    device::cpu_jit::line_filled(line_index); // (PSGopher: and the recompiler's blocks of it)
 +    device::cop0::add_stall(device, 8, 5);
  
      device.memory.icache[line_index].valid = true;
@@ -3313,7 +3518,7 @@ index f2ae41e..1c009c5 100644
      for i in 0..8 {
          device.memory.icache[line_index].words[i as usize] = device.memory.memory_map_read
              [(cache_address >> 16) as usize](
-@@ -69,11 +108,19 @@ pub fn dcache_line(virt_address: u64) -> usize {
+@@ -69,11 +109,19 @@ pub fn dcache_line(virt_address: u64) -> usize {
      ((virt_address >> 4) & 0x1FF) as usize
  }
  
@@ -3334,7 +3539,7 @@ index f2ae41e..1c009c5 100644
      let item = ((phys_address >> 2) & 7) as usize;
      device.memory.icache[line_index].instruction[item](
          device,
-@@ -81,18 +128,23 @@ pub fn icache_fetch(device: &mut device::Device, virt_address: u64, phys_address
+@@ -81,18 +129,23 @@ pub fn icache_fetch(device: &mut device::Device, virt_address: u64, phys_address
      );
  }
  
@@ -3359,7 +3564,7 @@ index f2ae41e..1c009c5 100644
      for i in 0..4 {
          device.memory.memory_map_write[(cache_address >> 16) as usize](
              device,
-@@ -112,6 +164,11 @@ fn dcache_fill(device: &mut device::Device, line_index: usize, phys_address: u64
+@@ -112,6 +165,11 @@ fn dcache_fill(device: &mut device::Device, line_index: usize, phys_address: u64
          | (device.memory.dcache[line_index].index) as u32)
          & 0x1ffffffc) as u64;
  
@@ -3371,7 +3576,7 @@ index f2ae41e..1c009c5 100644
      for i in 0..4 {
          device.memory.dcache[line_index].words[i as usize] = device.memory.memory_map_read
              [(cache_address >> 16) as usize](
-@@ -122,19 +179,29 @@ fn dcache_fill(device: &mut device::Device, line_index: usize, phys_address: u64
+@@ -122,19 +180,29 @@ fn dcache_fill(device: &mut device::Device, line_index: usize, phys_address: u64
      }
  }
  
@@ -3405,7 +3610,7 @@ index f2ae41e..1c009c5 100644
  pub fn dcache_write(
      device: &mut device::Device,
      virt_address: u64,
-@@ -144,10 +211,7 @@ pub fn dcache_write(
+@@ -144,10 +212,7 @@ pub fn dcache_write(
  ) {
      let line_index = dcache_line(virt_address);
      if !dcache_hit(device, line_index, phys_address) {
@@ -4334,7 +4539,7 @@ index 1fe4cbb..b8a2b7c 100644
      device.cpu.cop1.instrs = [
          device::cop1::mfc1,           // 0
 diff --git a/src/device/cpu.rs b/src/device/cpu.rs
-index 07aedb0..e39227f 100644
+index 07aedb0..8d8cf2c 100644
 --- a/src/device/cpu.rs
 +++ b/src/device/cpu.rs
 @@ -41,23 +41,40 @@ pub struct Cpu {
@@ -4420,7 +4625,13 @@ index 07aedb0..e39227f 100644
      };
  
      map_instructions(device);
-@@ -262,59 +303,23 @@ pub fn run(device: &mut device::Device) {
+@@ -259,62 +300,85 @@ pub fn in_delay_slot_taken(device: &device::Device) -> bool {
+ }
+ 
+ pub fn run(device: &mut device::Device) {
++    if device::cpu_jit::ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
++        return run_recompiled(device); // (PSGopher: BENCH > Emulation > CPU, Recompiler)
++    }
      device.cpu.running = true;
      while device.cpu.running {
          device.cpu.gpr[0] = 0; // gpr 0 is read only
@@ -4455,8 +4666,15 @@ index 07aedb0..e39227f 100644
 -                device::memory::AccessSize::Word,
 -            );
 -            device::cpu::decode_opcode(device, opcode)(device, opcode);
--        }
--
++            next_pc(device)
+         }
++        device::cop0::add_cycles(device, 1);
++        if device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > device.cpu.next_event_count {
++            device::events::trigger_event(device)
++        }
++    }
++}
+ 
 -        match device.cpu.branch_state.state {
 -            State::Step => device.cpu.pc += 4,
 -            State::Take => {
@@ -4488,15 +4706,65 @@ index 07aedb0..e39227f 100644
 -                device.cpu.pc = device.cpu.branch_state.pc;
 -                device.cpu.branch_state.state = State::Step;
 -                device::exceptions::address_error_exception(device, device.cpu.pc)
--            }
++// PSGopher: run's loop with cpu_jit.rs's blocks: an instruction in the line the last fetch hit, out
++// of a delay slot, starts the compiled block from it; the rest is run's own loop, unchanged.
++fn run_recompiled(device: &mut device::Device) {
++    device.cpu.running = true;
++    while device.cpu.running {
++        device.cpu.gpr[0] = 0; // gpr 0 is read only
++        let pc = device.cpu.pc;
++        if (pc & !0x1F) | 1 != device.cpu.icache_fetch_tag
++            && pc & 0xE0000000 == 0x80000000
++            && device::cache::icache_hit(device, device::cache::icache_line(pc), pc & 0x1FFFFFFF)
++        {
++            // a KSEG0 line that hits: what fetch_and_execute records before it runs the
++            // instruction from the line (the direct, cached mapping, no cycles)
++            device.cpu.icache_fetch_phys = (pc & 0x1FFFFFFF) & !0x1F;
++            device.cpu.icache_fetch_tag = (pc & !0x1F) | 1;
++        }
++        if (pc & !0x1F) | 1 == device.cpu.icache_fetch_tag {
++            if matches!(device.cpu.branch_state.state, State::Step)
++                && let Some(check) = device::cpu_jit::run_block(device)
++            {
++                if check
++                    && device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > device.cpu.next_event_count
++                {
++                    device::events::trigger_event(device)
++                }
++                if !check {
++                    // an event falls in the block's first run: this instruction, interpreted
++                    device.cpu.gpr[0] = 0;
++                    device.cpu.pc_phys = device.cpu.icache_fetch_phys | (pc & 0x1F);
++                    let line = &device.memory.icache[device::cache::icache_line(pc)];
++                    let item = ((pc >> 2) & 7) as usize;
++                    (line.instruction[item])(device, line.words[item]);
++                } else {
++                    continue;
++                }
++            } else {
++                device.cpu.pc_phys = device.cpu.icache_fetch_phys | (pc & 0x1F);
++                let line = &device.memory.icache[device::cache::icache_line(pc)];
++                let item = ((pc >> 2) & 7) as usize;
++                (line.instruction[item])(device, line.words[item]);
+             }
++        } else if !fetch_and_execute(device) {
++            continue; // TLB exception
++        }
++        if matches!(device.cpu.branch_state.state, State::Step) {
++            device.cpu.pc += 4
++        } else {
 +            next_pc(device)
          }
          device::cop0::add_cycles(device, 1);
          if device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > device.cpu.next_event_count {
-@@ -322,3 +327,74 @@ pub fn run(device: &mut device::Device) {
+@@ -322,3 +386,78 @@ pub fn run(device: &mut device::Device) {
          }
      }
  }
++
++pub fn next_pc_pub(device: &mut device::Device) {
++    next_pc(device)
++}
 +
 +// Gopher64's fetch: translate the PC, then the instruction cache or an uncached read; false when
 +// a TLB exception was raised instead (PSGopher: out of run's loop; a cached fetch records its line
@@ -4908,6 +5176,923 @@ index 6496c9b..268d430 100644
      let (phys_address, cached, err) = device::memory::translate_address(
          device,
          device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16)),
+diff --git a/src/device/cpu_jit.rs b/src/device/cpu_jit.rs
+new file mode 100644
+index 0000000..2a02c1f
+--- /dev/null
++++ b/src/device/cpu_jit.rs
+@@ -0,0 +1,911 @@
++// PSGopher: the VR4300's recompiler (BENCH > Emulation > CPU, Recompiler; off by default: the
++// interpreter, cpu.rs, is Gopher64's own and the default).
++//
++// A block is the run of instructions from an entry point to the end of its 32-byte instruction-cache
++// line, or to the first instruction that leaves the straight line (a branch, a jump, an exception),
++// compiled from the line's own words (what the interpreter runs: icache.words and icache.instruction)
++// and used only while the line still holds them. It does exactly what cpu::run's loop does:
++//  - the simple integer instructions (their handler is one of NATIVE below: the function pointer
++//    the interpreter would call is compared, not the opcode) are native x86-64 code with the
++//    handlers' arithmetic;
++//  - every other instruction calls the interpreter's handler, with the PC, the physical PC and
++//    register 0 set as the loop sets them, then next_pc on a branch state, one cycle, and the
++//    event check;
++//  - a run of native instructions adds its cycles at once, after checking that no event falls
++//    inside it (COUNT + n <= next_event_count); when one would, the interpreter runs them, one by
++//    one, so an event fires at the same instruction as in the interpreter.
++// The lockstep harness compares it with the original interpreter state by state (COUNT included).
++use crate::device;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++pub static ENABLED: AtomicBool = AtomicBool::new(false);
++
++pub fn init() {
++    ENABLED.store(
++        std::env::var("PSGOPHER_CPU_JIT").is_ok_and(|v| v == "on"),
++        Ordering::Relaxed,
++    );
++    // a game's start: blocks compiled for the last one are of no use
++    cache().clear();
++}
++
++// ---------------------------------------------------------------------------- code memory
++
++unsafe extern "C" {
++    #[cfg(target_vendor = "sie")]
++    fn ps5_exec_allocate(bytes: usize, anchor: usize) -> *mut u8;
++    #[cfg(not(target_vendor = "sie"))]
++    fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
++}
++
++const CODE_BYTES: usize = 32 << 20;
++
++fn code_region() -> *mut u8 {
++    #[cfg(target_vendor = "sie")]
++    unsafe {
++        // read-write-execute direct memory near the title's code (ps5platform/exec.h)
++        ps5_exec_allocate(CODE_BYTES, init as fn() as usize)
++    }
++    #[cfg(not(target_vendor = "sie"))]
++    unsafe {
++        // PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS (Linux)
++        let p = mmap(std::ptr::null_mut(), CODE_BYTES, 7, 0x22, -1, 0);
++        if p as isize == -1 { std::ptr::null_mut() } else { p }
++    }
++}
++
++// ---------------------------------------------------------------------------- the block cache
++
++// A line's code: one block for the 32-byte line, entered at any of its eight instructions
++#[derive(Clone, Copy)]
++struct Block {
++    pc: u64,         // the line's virtual address
++    phys: u32,       // and physical one
++    fills: u32,      // the line's fill count when its words were last found the same
++    words: [u32; 8], // the words it was compiled from
++    code: usize,
++    entry: [u16; 8], // each instruction's entry, from code
++}
++
++struct Cache {
++    region: *mut u8,
++    used: usize,
++    // by the line's physical address and PC (direct-mapped): a line the instruction cache drops
++    // and fills again finds its code
++    blocks: Vec<Option<Block>>,
++    // each instruction-cache line's fills (cache.rs, savestates.rs): a block's words are compared
++    // with its line's again only after one
++    gens: [u32; 512],
++    // the block last entered from each instruction-cache line: small enough to stay in the
++    // processor's cache; valid while the line is not filled again
++    front: Vec<Front>,
++}
++
++#[derive(Clone, Copy, Default)]
++#[repr(C, align(64))]
++struct Front {
++    pc: u64,
++    code: usize, // 0: none
++    phys: u32,
++    fills: u32,
++    entry: [u16; 8],
++}
++
++struct CacheCell(std::cell::UnsafeCell<Option<Cache>>);
++unsafe impl Sync for CacheCell {}
++static CACHE: CacheCell = CacheCell(std::cell::UnsafeCell::new(None));
++
++// (the emulation thread's alone)
++#[allow(clippy::mut_from_ref)]
++#[inline(always)]
++fn cache() -> &'static mut Cache {
++    let c = unsafe { &mut *CACHE.0.get() };
++    c.get_or_insert_with(|| Cache {
++        region: std::ptr::null_mut(),
++        used: 0,
++        blocks: vec![None; SLOTS],
++        gens: [0; 512],
++        front: vec![Front::default(); 512],
++    })
++}
++
++const SLOTS_BITS: u32 = 15;
++const SLOTS: usize = 1 << SLOTS_BITS;
++// (Fibonacci hashing of the line's physical address: a game's code spread over megabytes shares
++// few slots; the PC tells mappings of one page apart)
++#[inline(always)]
++fn slot(pc: u64, phys: u64) -> usize {
++    let key = ((phys >> 5) as u32) ^ ((pc >> 12) as u32).rotate_left(20);
++    (key.wrapping_mul(0x9E37_79B1) >> (32 - SLOTS_BITS)) as usize
++}
++
++/// cache.rs: an instruction-cache line was filled (its words may have changed)
++#[inline(always)]
++pub fn line_filled(line_index: usize) {
++    let g = &mut cache().gens[line_index & 511];
++    *g = g.wrapping_add(1);
++}
++/// savestates.rs: every line may have changed
++pub fn all_lines_changed() {
++    for g in cache().gens.iter_mut() {
++        *g = g.wrapping_add(1);
++    }
++}
++
++impl Cache {
++    fn clear(&mut self) {
++        self.used = 0;
++        self.blocks.fill(None);
++        self.front.fill(Front::default());
++    }
++}
++
++// ---------------------------------------------------------------------------- the loop's side
++
++type Code = unsafe extern "C" fn(*mut device::Device) -> u32;
++
++/// cpu::run_recompiled, at an instruction of the line the last fetch hit (icache_fetch_* set as
++/// fetch_and_execute sets them, gpr 0 cleared, out of a delay slot): runs the line's compiled code
++/// from it, compiling it first if need be. None: run this instruction in the interpreter.
++/// Some(check): the code ran; check: the loop's event check is due (false only when it stopped
++/// before running anything, because an event falls inside its run of instructions).
++#[inline]
++pub fn run_block(device: &mut device::Device) -> Option<bool> {
++    let pc = device.cpu.pc;
++    let line_index = device::cache::icache_line(pc);
++    let item = ((pc >> 2) & 7) as usize;
++    let base = pc & !0x1F;
++    let phys = device.cpu.icache_fetch_phys;
++    let c = cache();
++    let f = &c.front[line_index];
++    let at = if f.code != 0 && f.pc == base && f.phys == phys as u32 && f.fills == c.gens[line_index] {
++        f.code + f.entry[item] as usize
++    } else {
++        find(device, c, base, phys, line_index, item)?
++    };
++    let code: Code = unsafe { std::mem::transmute(at) };
++    Some(unsafe { code(device) } != 0)
++}
++
++// The line's block from blocks (its words compared with the line's when it was filled since), or
++// compiled, into front; the entry for item
++#[inline(never)]
++fn find(device: &device::Device, c: &mut Cache, base: u64, phys: u64, line_index: usize, item: usize) -> Option<usize> {
++    let line = &device.memory.icache[line_index];
++    let fills = c.gens[line_index];
++    let s = slot(base, phys);
++    let hit = match &mut c.blocks[s] {
++        Some(b) if b.pc == base && b.phys == phys as u32 => {
++            if b.fills == fills || b.words == line.words {
++                b.fills = fills; // (filled again with the same words)
++                Some(*b)
++            } else {
++                None
++            }
++        }
++        _ => None,
++    };
++    let b = match hit {
++        Some(b) => b,
++        None => {
++            let b = compile(device, c, base, phys, line_index)?;
++            c.blocks[s] = Some(b);
++            b
++        }
++    };
++    c.front[line_index] = Front {
++        pc: base,
++        code: b.code,
++        phys: phys as u32,
++        fills,
++        entry: b.entry,
++    };
++    Some(b.code + b.entry[item] as usize)
++}
++
++// The code's calls into Rust (extern "C": Rust functions have Rust's ABI).
++//
++// Instruction k of the line the PC is in, through the interpreter's handler, as run's loop runs it:
++// register 0 cleared, the physical PC set, the handler, then the PC on (or next_pc on a branch
++// state) and one cycle. 0: go on with the next instruction's code; 1: out (the loop's event check
++// is due): the handler moved the PC or left a branch state, an event is due, the line may have
++// changed, or the CPU stopped. After a branch whose delay slot is the next instruction in the
++// line, the delay slot is run here too, as the loop would run it next.
++extern "C" fn jit_handler(device: *mut device::Device, k: u32) -> u32 {
++    let device = unsafe { &mut *device };
++    let pc = device.cpu.pc;
++    if run_one(device, k as usize) {
++        return 1;
++    }
++    let tag = (pc & !0x1F) | 1;
++    if device.cpu.pc != pc + 4
++        || device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > device.cpu.next_event_count
++        || device.cpu.icache_fetch_tag != tag
++        || !device.cpu.running
++    {
++        return 1;
++    }
++    0
++}
++
++// One instruction as the loop runs it (the line's own handler and word); true: it left a branch
++// state, and next_pc, the cycle and the delay slot (when in the line) were done
++#[inline(always)]
++fn run_one(device: &mut device::Device, k: usize) -> bool {
++    let pc = device.cpu.pc;
++    let line_index = device::cache::icache_line(pc);
++    device.cpu.gpr[0] = 0;
++    device.cpu.pc_phys = device.cpu.icache_fetch_phys | (pc & 0x1F);
++    let line = &device.memory.icache[line_index];
++    (line.instruction[k])(device, line.words[k]);
++    if matches!(device.cpu.branch_state.state, device::cpu::State::Step) {
++        device.cpu.pc += 4;
++        device::cop0::add_cycles(device, 1);
++        return false;
++    }
++    device::cpu::next_pc_pub(device);
++    device::cop0::add_cycles(device, 1);
++    // the delay slot, when it is the next instruction in this line and the loop would run it next
++    // through its fast path
++    if k < 7
++        && device.cpu.pc == pc + 4
++        && matches!(
++            device.cpu.branch_state.state,
++            device::cpu::State::DelaySlotTaken | device::cpu::State::DelaySlotNotTaken
++        )
++        && device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] <= device.cpu.next_event_count
++        && device.cpu.running
++        && device.cpu.icache_fetch_tag == (pc & !0x1F) | 1
++    {
++        device.cpu.gpr[0] = 0;
++        device.cpu.pc_phys = device.cpu.icache_fetch_phys | ((pc + 4) & 0x1F);
++        let line = &device.memory.icache[line_index];
++        (line.instruction[k + 1])(device, line.words[k + 1]);
++        if matches!(device.cpu.branch_state.state, device::cpu::State::Step) {
++            device.cpu.pc += 4
++        } else {
++            device::cpu::next_pc_pub(device)
++        }
++        device::cop0::add_cycles(device, 1);
++    }
++    true
++}
++
++// A load or a store of instruction k that missed the data cache's fast path: the cycles its run
++// added from it on taken back (back), the PC its own, then its handler (the generic path) as the
++// loop runs it. Always out (1).
++extern "C" fn jit_miss(device: *mut device::Device, k: u32, back: u32) -> u32 {
++    let device = unsafe { &mut *device };
++    device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] -= back as u64;
++    device.cpu.pc = (device.cpu.pc & !0x1F) + 4 * k as u64; // (the PC is the run's first, in this line)
++    run_one(device, k as usize);
++    1
++}
++
++// ---------------------------------------------------------------------------- compiling
++
++#[derive(Clone, Copy, PartialEq)]
++enum Native {
++    Sll, Srl, Sra, Sllv, Srlv, Srav,
++    Addu, Subu, And, Or, Xor, Nor, Slt, Sltu, Daddu,
++    Dsll, Dsrl, Dsra, Dsll32, Dsrl32, Dsra32,
++    Mfhi, Mflo, Mthi, Mtlo,
++    Addiu, Daddiu, Slti, Sltiu, Andi, Ori, Xori, Lui,
++    // the loads and stores' data-cache hit at a KSEG0 address (memory.rs's read_hit, write_hit);
++    // anything else goes to the handler
++    Lb, Lbu, Lh, Lhu, Lw, Lwu, Ld, Sb, Sh, Sw, Sd,
++}
++
++impl Native {
++    // the cycles it adds when it runs here: the loop's one, and read_hit's one a word
++    fn cycles(self) -> u64 {
++        match self {
++            Native::Lb | Native::Lbu | Native::Lh | Native::Lhu | Native::Lw | Native::Lwu => 2,
++            Native::Ld => 3,
++            _ => 1,
++        }
++    }
++    fn memory(self) -> bool {
++        matches!(
++            self,
++            Native::Lb | Native::Lbu | Native::Lh | Native::Lhu | Native::Lw | Native::Lwu | Native::Ld
++                | Native::Sb | Native::Sh | Native::Sw | Native::Sd
++        )
++    }
++}
++
++// By the opcode, as cpu::decode_opcode's tables map it (not by the handler's address: the compiler
++// may fold handlers with the same body into one)
++fn native_of(op: u32) -> Option<Native> {
++    use Native::*;
++    Some(match op >> 26 {
++        0 => match op & 0x3F {
++            0 => Sll, 2 => Srl, 3 => Sra, 4 => Sllv, 6 => Srlv, 7 => Srav,
++            16 => Mfhi, 17 => Mthi, 18 => Mflo, 19 => Mtlo,
++            33 => Addu, 35 => Subu, 36 => And, 37 => Or, 38 => Xor, 39 => Nor,
++            42 => Slt, 43 => Sltu, 45 => Daddu,
++            56 => Dsll, 58 => Dsrl, 59 => Dsra, 60 => Dsll32, 62 => Dsrl32, 63 => Dsra32,
++            _ => return None,
++        },
++        9 => Addiu, 10 => Slti, 11 => Sltiu, 12 => Andi, 13 => Ori, 14 => Xori, 15 => Lui,
++        25 => Daddiu,
++        32 => Lb, 33 => Lh, 35 => Lw, 36 => Lbu, 37 => Lhu, 39 => Lwu, 55 => Ld,
++        40 => Sb, 41 => Sh, 43 => Sw, 63 => Sd,
++        _ => return None,
++    })
++}
++
++// the Device's fields the code reaches, from its base (rbx)
++struct Offsets {
++    gpr: i32,
++    hi: i32,
++    lo: i32,
++    pc: i32,
++    pc_phys: i32,
++    count: i32,
++    next_event: i32,
++    dline: i32,
++    dvalid: i32,
++    ddirty: i32,
++    dtag: i32,
++    dwords: i32,
++}
++
++fn offsets() -> Offsets {
++    use std::mem::offset_of;
++    let cpu = offset_of!(device::Device, cpu);
++    let c = |o: usize| (cpu + o) as i32;
++    let dcache = (offset_of!(device::Device, memory) + offset_of!(device::memory::Memory, dcache)) as i32;
++    Offsets {
++        gpr: c(offset_of!(device::cpu::Cpu, gpr)),
++        hi: c(offset_of!(device::cpu::Cpu, hi)),
++        lo: c(offset_of!(device::cpu::Cpu, lo)),
++        pc: c(offset_of!(device::cpu::Cpu, pc)),
++        pc_phys: c(offset_of!(device::cpu::Cpu, pc_phys)),
++        count: c(offset_of!(device::cpu::Cpu, cop0)
++            + offset_of!(device::cop0::Cop0, regs)
++            + 8 * device::cop0::COP0_COUNT_REG),
++        next_event: c(offset_of!(device::cpu::Cpu, next_event_count)),
++        dline: std::mem::size_of::<device::cache::DCache>() as i32,
++        dvalid: dcache + offset_of!(device::cache::DCache, valid) as i32,
++        ddirty: dcache + offset_of!(device::cache::DCache, dirty) as i32,
++        dtag: dcache + offset_of!(device::cache::DCache, tag) as i32,
++        dwords: dcache + offset_of!(device::cache::DCache, words) as i32,
++    }
++}
++
++// x86-64 registers (none of r8-r15: no REX.R/B needed)
++const RAX: u8 = 0;
++const RCX: u8 = 1;
++const RDX: u8 = 2;
++const RBX: u8 = 3;
++const RSI: u8 = 6;
++const RDI: u8 = 7;
++
++struct Asm {
++    b: Vec<u8>,
++    // jcc rel32s to patch to an exit stub: (place, the value to return)
++    exits: Vec<(usize, bool)>,
++    // the data-cache misses: (the jumps to patch, the instruction's index in the line, the cycles
++    // to take back)
++    misses: Vec<(Vec<usize>, usize, u64)>,
++}
++
++impl Asm {
++    fn byte(&mut self, x: u8) {
++        self.b.push(x)
++    }
++    fn bytes(&mut self, x: &[u8]) {
++        self.b.extend_from_slice(x)
++    }
++    fn i32(&mut self, x: i32) {
++        self.b.extend_from_slice(&x.to_le_bytes())
++    }
++    // op reg, [rbx + disp32] (REX.W when w)
++    fn rm(&mut self, w: bool, op: &[u8], reg: u8, disp: i32) {
++        if w {
++            self.byte(0x48);
++        }
++        self.bytes(op);
++        self.byte(0x80 | (reg << 3) | RBX);
++        self.i32(disp);
++    }
++    // op reg, [rbx + index + disp32]
++    fn rmx(&mut self, w: bool, op: &[u8], reg: u8, index: u8, disp: i32) {
++        if w {
++            self.byte(0x48);
++        }
++        self.bytes(op);
++        self.byte(0x84 | (reg << 3)); // mod 10, rm 100 (SIB)
++        self.byte((index << 3) | RBX); // scale 1
++        self.i32(disp);
++    }
++    fn load32(&mut self, reg: u8, disp: i32) {
++        self.rm(false, &[0x8B], reg, disp)
++    }
++    fn load64(&mut self, reg: u8, disp: i32) {
++        self.rm(true, &[0x8B], reg, disp)
++    }
++    fn store64(&mut self, reg: u8, disp: i32) {
++        self.rm(true, &[0x89], reg, disp)
++    }
++    // mov qword [rbx + disp], imm32 (sign-extended)
++    fn store_imm64(&mut self, disp: i32, imm: i32) {
++        self.bytes(&[0x48, 0xC7, 0x80 | RBX]);
++        self.i32(disp);
++        self.i32(imm);
++    }
++    // a 64-bit value into [rbx + disp]: an imm32 when it sign-extends to it (KSEG0's addresses do)
++    fn store_value(&mut self, disp: i32, v: u64) {
++        if v as i64 == v as i32 as i64 {
++            self.store_imm64(disp, v as i32);
++        } else {
++            self.mov_imm64(RAX, v);
++            self.store64(RAX, disp);
++        }
++    }
++    fn jcc(&mut self, cc: u8) -> usize {
++        self.bytes(&[0x0F, 0x80 | cc]);
++        let at = self.b.len();
++        self.i32(0);
++        at
++    }
++    fn patch(&mut self, at: usize) {
++        let here = self.b.len();
++        self.b[at..at + 4].copy_from_slice(&((here - (at + 4)) as i32).to_le_bytes());
++    }
++    // op r(32/64), imm32: 81 /ext
++    fn alu_imm(&mut self, w: bool, ext: u8, reg: u8, imm: i32) {
++        if w {
++            self.byte(0x48);
++        }
++        self.byte(0x81);
++        self.byte(0xC0 | (ext << 3) | reg);
++        self.i32(imm);
++    }
++    // op dst, src (32/64): op /r with mod 11
++    fn rr(&mut self, w: bool, op: u8, dst: u8, src: u8) {
++        if w {
++            self.byte(0x48);
++        }
++        self.byte(op);
++        self.byte(0xC0 | (src << 3) | dst);
++    }
++    // shift r by imm8 (C1 /ext) or by cl (D3 /ext)
++    fn shift(&mut self, w: bool, ext: u8, reg: u8, by: Option<u8>) {
++        if w {
++            self.byte(0x48);
++        }
++        match by {
++            Some(n) => {
++                self.byte(0xC1);
++                self.byte(0xC0 | (ext << 3) | reg);
++                self.byte(n);
++            }
++            None => {
++                self.byte(0xD3);
++                self.byte(0xC0 | (ext << 3) | reg);
++            }
++        }
++    }
++    fn movsxd_rax_eax(&mut self) {
++        self.bytes(&[0x48, 0x63, 0xC0]);
++    }
++    fn mov_imm64(&mut self, reg: u8, imm: u64) {
++        self.byte(0x48);
++        self.byte(0xB8 + reg);
++        self.bytes(&imm.to_le_bytes());
++    }
++    fn mov_imm32(&mut self, reg: u8, imm: u32) {
++        self.byte(0xB8 + reg);
++        self.bytes(&imm.to_le_bytes());
++    }
++    fn call(&mut self, target: usize) {
++        self.mov_imm64(RAX, target as u64);
++        self.bytes(&[0xFF, 0xD0]); // call rax
++    }
++    // a conditional exit to a stub that returns check
++    fn exit_if(&mut self, cc: u8, check: bool) {
++        let at = self.jcc(cc);
++        self.exits.push((at, check));
++    }
++    // mov eax, value; pop rbx; ret
++    fn ret(&mut self, value: u32) {
++        self.mov_imm32(RAX, value);
++        self.byte(0x5B);
++        self.byte(0xC3);
++    }
++}
++
++const CC_E: u8 = 0x4;
++const CC_NE: u8 = 0x5;
++const CC_A: u8 = 0x7;
++
++fn compile(device: &device::Device, c: &mut Cache, base: u64, phys: u64, line_index: usize) -> Option<Block> {
++    let o = offsets();
++    let line = &device.memory.icache[line_index];
++    let mut a = Asm { b: Vec::with_capacity(1024), exits: Vec::new(), misses: Vec::new() };
++    let pc_of = |k: usize| base + 4 * k as u64;
++    let phys_of = |k: usize| phys + 4 * k as u64;
++    let natives: Vec<Option<Native>> = (0..8).map(|k| native_of(line.words[k])).collect();
++    // each instruction's run of native instructions: its end, and its cycles from it to the end
++    let mut run_end = [0usize; 8];
++    let mut rest = [0u64; 9];
++    for k in (0..8).rev() {
++        if let Some(n) = natives[k] {
++            run_end[k] = if k + 1 < 8 && natives[k + 1].is_some() { run_end[k + 1] } else { k + 1 };
++            rest[k] = n.cycles() + if run_end[k] > k + 1 { rest[k + 1] } else { 0 };
++        }
++    }
++    // the straight line, from the first instruction; entering at an instruction jumps to its
++    // label (body[k]) through its own entry (placed after)
++    let mut body = [0usize; 8];
++    // the last instruction wrote register 0, which the loop clears before the next one
++    let mut r0_written = false;
++    for k in 0..8 {
++        match natives[k] {
++            Some(n) => {
++                if k > 0 && natives[k - 1].is_none() {
++                    // into a run after a handler: no event inside it, else out (the PC is its first)
++                    precheck(&mut a, &o, rest[k], true);
++                }
++                body[k] = a.b.len();
++                if r0_written {
++                    // (entered here, register 0 is already clear: the store is harmless)
++                    a.store_imm64(o.gpr, 0);
++                }
++                r0_written = if n.memory() {
++                    emit_memory(&mut a, &o, n, line.words[k], k, rest[k])
++                } else {
++                    emit_native(&mut a, &o, n, line.words[k])
++                };
++                if run_end[k] == k + 1 {
++                    // the run's end: the PC after it, and its last physical PC, as the loop leaves them
++                    a.store_value(o.pc, pc_of(k + 1));
++                    a.store_value(o.pc_phys, phys_of(k));
++                    if k + 1 == 8 {
++                        a.ret(1);
++                    }
++                }
++            }
++            None => {
++                body[k] = a.b.len();
++                // the interpreter's handler, as the loop runs it (the PC is stored): jit_handler
++                a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++                a.mov_imm32(RSI, k as u32);
++                a.call(jit_handler as extern "C" fn(*mut device::Device, u32) -> u32 as usize);
++                r0_written = true; // (the handler may have written it: a load to register 0)
++                if k + 1 == 8 {
++                    a.ret(1);
++                } else {
++                    a.bytes(&[0x85, 0xC0]); // test eax, eax
++                    a.exit_if(CC_NE, true);
++                }
++            }
++        }
++    }
++    // the entries: each a function (rbx the Device); into a run, no event inside the rest of it,
++    // else out with nothing run
++    let mut entry = [0u16; 8];
++    for k in 0..8 {
++        entry[k] = a.b.len() as u16;
++        a.byte(0x53); // push rbx
++        a.bytes(&[0x48, 0x89, 0xFB]); // mov rbx, rdi
++        if natives[k].is_some() {
++            precheck(&mut a, &o, rest[k], false);
++        }
++        a.byte(0xE9); // jmp body[k]
++        let rel = body[k] as i64 - (a.b.len() as i64 + 4);
++        a.i32(rel as i32);
++    }
++    // the data-cache misses: jit_miss
++    for (jumps, k, back) in std::mem::take(&mut a.misses) {
++        for at in jumps {
++            a.patch(at);
++        }
++        a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++        a.mov_imm32(RSI, k as u32);
++        a.mov_imm32(RDX, back as u32);
++        a.call(jit_miss as extern "C" fn(*mut device::Device, u32, u32) -> u32 as usize);
++        a.byte(0x5B); // pop rbx
++        a.byte(0xC3); // ret (1)
++    }
++    // the exits: one for each value returned
++    let exits = std::mem::take(&mut a.exits);
++    let mut stub = [0usize; 2];
++    for (v, at) in stub.iter_mut().enumerate() {
++        *at = a.b.len();
++        a.ret(v as u32);
++    }
++    for (at, check) in exits {
++        let rel = stub[check as usize] as i64 - (at as i64 + 4);
++        a.b[at..at + 4].copy_from_slice(&(rel as i32).to_le_bytes());
++    }
++    // into code memory
++    if c.region.is_null() {
++        c.region = code_region();
++        if c.region.is_null() {
++            ENABLED.store(false, Ordering::Relaxed);
++            return None;
++        }
++    }
++    if c.used + a.b.len() > CODE_BYTES {
++        c.clear();
++    }
++    let dst = unsafe { c.region.add(c.used) };
++    unsafe { std::ptr::copy_nonoverlapping(a.b.as_ptr(), dst, a.b.len()) };
++    if let Some(path) = std::env::var_os("PSGOPHER_CPU_JIT_DUMP") {
++        // (the code, for objdump -D -b binary -mi386:x86-64)
++        use std::io::Write;
++        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++            let _ = writeln!(f, "block {base:#x} phys {phys:#x} at {:#x} len {} entries {entry:?}", dst as usize, a.b.len());
++            let _ = f.write_all(&a.b);
++        }
++    }
++    c.used = (c.used + a.b.len() + 15) & !15;
++    Some(Block { pc: base, phys: phys as u32, fills: c.gens[line_index], words: line.words, code: dst as usize, entry })
++}
++
++// No event inside the next cycles (COUNT + cycles <= next_event_count) and COUNT on by them, else
++// out (returning check) with nothing of them run
++fn precheck(a: &mut Asm, o: &Offsets, cycles: u64, check: bool) {
++    a.load64(RAX, o.count);
++    a.alu_imm(true, 0, RAX, cycles as i32);
++    a.rm(true, &[0x3B], RAX, o.next_event);
++    a.exit_if(CC_A, check);
++    a.store64(RAX, o.count);
++}
++
++// A load or a store: memory.rs's read_hit / write_hit (a KSEG0 address whose data-cache line is
++// valid and holds it), else to the miss path. back: the run's cycles from this instruction on.
++// true: it wrote register 0.
++fn emit_memory(a: &mut Asm, o: &Offsets, which: Native, op: u32, k: usize, back: u64) -> bool {
++    let g = |r: u32| o.gpr + 8 * r as i32;
++    let (rs, rt) = ((op >> 21) & 31, (op >> 16) & 31);
++    let simm = op as u16 as i16 as i32;
++    let mut miss = Vec::new();
++    // rax: the address (64-bit wrapping add of se16(imm))
++    a.load64(RAX, g(rs));
++    a.alu_imm(true, 0, RAX, simm);
++    if matches!(which, Native::Ld | Native::Sd) {
++        a.bytes(&[0xA8, 0x07]); // test al, 7 (read_hit_dword: 8-byte aligned only)
++        miss.push(a.jcc(CC_NE));
++    }
++    // KSEG0: address & 0xE0000000 == 0x80000000
++    a.rr(false, 0x89, RCX, RAX); // mov ecx, eax
++    a.alu_imm(false, 4, RCX, 0xE000_0000u32 as i32);
++    a.alu_imm(false, 7, RCX, 0x8000_0000u32 as i32);
++    miss.push(a.jcc(CC_NE));
++    // rdx: the line's offset, ((address >> 4) & 0x1FF) * size
++    a.rr(false, 0x89, RDX, RAX); // mov edx, eax
++    a.shift(false, 5, RDX, Some(4));
++    a.alu_imm(false, 4, RDX, 0x1FF);
++    a.bytes(&[0x69, 0xD2]); // imul edx, edx, imm32
++    a.i32(o.dline);
++    // valid
++    a.rmx(false, &[0x80], 7, RDX, o.dvalid); // cmp byte [rbx + rdx + valid], imm8
++    a.byte(0);
++    miss.push(a.jcc(CC_E));
++    // (tag & 0x1ffffffc) == (address & 0x1FFFF000)
++    a.rmx(false, &[0x8B], RCX, RDX, o.dtag); // mov ecx, [rbx + rdx + tag]
++    a.alu_imm(false, 4, RCX, 0x1fff_fffc);
++    a.rr(false, 0x89, RSI, RAX); // mov esi, eax
++    a.alu_imm(false, 4, RSI, 0x1FFF_F000);
++    a.rr(false, 0x39, RCX, RSI); // cmp ecx, esi
++    miss.push(a.jcc(CC_NE));
++    // rdi: the word's offset, rdx + (address & 0xC)
++    a.rr(false, 0x89, RDI, RAX); // mov edi, eax
++    a.alu_imm(false, 4, RDI, 0xC);
++    a.rr(true, 0x01, RDI, RDX); // add rdi, rdx
++    let mut r0 = false;
++    match which {
++        Native::Lw | Native::Lwu | Native::Lb | Native::Lbu | Native::Lh | Native::Lhu => {
++            a.rmx(false, &[0x8B], RSI, RDI, o.dwords); // mov esi, [rbx + rdi + words]
++            match which {
++                Native::Lw => a.bytes(&[0x48, 0x63, 0xF6]), // movsxd rsi, esi
++                Native::Lwu => {}                           // (zero-extended)
++                Native::Lb | Native::Lbu => {
++                    // >> ((address & 3) ^ 3) * 8
++                    a.rr(false, 0x89, RCX, RAX);
++                    a.alu_imm(false, 4, RCX, 3);
++                    a.alu_imm(false, 6, RCX, 3);
++                    a.shift(false, 4, RCX, Some(3));
++                    a.shift(false, 5, RSI, None);
++                    if which == Native::Lb {
++                        a.bytes(&[0x48, 0x0F, 0xBE, 0xF6]); // movsx rsi, sil
++                    } else {
++                        a.bytes(&[0x40, 0x0F, 0xB6, 0xF6]); // movzx esi, sil
++                    }
++                }
++                _ => {
++                    // >> ((address & 2) ^ 2) * 8
++                    a.rr(false, 0x89, RCX, RAX);
++                    a.alu_imm(false, 4, RCX, 2);
++                    a.alu_imm(false, 6, RCX, 2);
++                    a.shift(false, 4, RCX, Some(3));
++                    a.shift(false, 5, RSI, None);
++                    if which == Native::Lh {
++                        a.bytes(&[0x48, 0x0F, 0xBF, 0xF6]); // movsx rsi, si
++                    } else {
++                        a.bytes(&[0x0F, 0xB7, 0xF6]); // movzx esi, si
++                    }
++                }
++            }
++            a.rm(true, &[0x89], RSI, g(rt));
++            r0 = rt == 0;
++        }
++        Native::Ld => {
++            a.rmx(false, &[0x8B], RSI, RDI, o.dwords); // the high word
++            a.shift(true, 4, RSI, Some(32));
++            a.rmx(false, &[0x8B], RCX, RDI, o.dwords + 4); // the low word
++            a.rr(true, 0x09, RSI, RCX); // or rsi, rcx
++            a.rm(true, &[0x89], RSI, g(rt));
++            r0 = rt == 0;
++        }
++        Native::Sw => {
++            a.load32(RSI, g(rt));
++            a.rmx(false, &[0x89], RSI, RDI, o.dwords); // mov [rbx + rdi + words], esi
++        }
++        Native::Sb | Native::Sh => {
++            // value << shift, under mask << shift
++            let (bits, mask) = if which == Native::Sb { (3, 0xFF) } else { (2, 0xFFFF) };
++            a.rr(false, 0x89, RCX, RAX);
++            a.alu_imm(false, 4, RCX, bits);
++            a.alu_imm(false, 6, RCX, bits);
++            a.shift(false, 4, RCX, Some(3));
++            a.mov_imm32(RSI, mask);
++            a.shift(false, 4, RSI, None); // mask
++            a.load32(RAX, g(rt));
++            a.shift(false, 4, RAX, None); // value
++            a.rr(false, 0x21, RAX, RSI); // and eax, esi
++            a.bytes(&[0xF7, 0xD6]); // not esi
++            a.rmx(false, &[0x21], RSI, RDI, o.dwords); // and [rbx + rdi + words], esi
++            a.rmx(false, &[0x09], RAX, RDI, o.dwords); // or [rbx + rdi + words], eax
++        }
++        Native::Sd => {
++            a.load64(RSI, g(rt));
++            a.rmx(false, &[0x89], RSI, RDI, o.dwords + 4); // the low word
++            a.shift(true, 5, RSI, Some(32));
++            a.rmx(false, &[0x89], RSI, RDI, o.dwords); // the high word
++        }
++        _ => unreachable!(),
++    }
++    if matches!(which, Native::Sb | Native::Sh | Native::Sw | Native::Sd) {
++        a.rmx(false, &[0xC6], 0, RDX, o.ddirty); // mov byte [rbx + rdx + dirty], 1
++        a.byte(1);
++    }
++    a.misses.push((miss, k, back));
++    r0
++}
++
++// One native instruction: the handler's arithmetic. true: it wrote register 0.
++fn emit_native(a: &mut Asm, o: &Offsets, which: Native, op: u32) -> bool {
++    let g = |r: u32| o.gpr + 8 * r as i32;
++    let (rs, rt, rd, sa) = ((op >> 21) & 31, (op >> 16) & 31, (op >> 11) & 31, ((op >> 6) & 31) as u8);
++    let imm = op as u16;
++    let simm = imm as i16 as i32;
++    let target = match which {
++        Native::Sll | Native::Srl => {
++            a.load32(RAX, g(rt));
++            if sa != 0 {
++                a.shift(false, if matches!(which, Native::Sll) { 4 } else { 5 }, RAX, Some(sa));
++            }
++            a.movsxd_rax_eax();
++            rd
++        }
++        Native::Sra => {
++            a.load64(RAX, g(rt));
++            if sa != 0 {
++                a.shift(true, 7, RAX, Some(sa));
++            }
++            a.movsxd_rax_eax();
++            rd
++        }
++        Native::Sllv | Native::Srlv => {
++            a.load32(RCX, g(rs));
++            a.load32(RAX, g(rt));
++            // (a 32-bit shift takes cl & 31)
++            a.shift(false, if matches!(which, Native::Sllv) { 4 } else { 5 }, RAX, None);
++            a.movsxd_rax_eax();
++            rd
++        }
++        Native::Srav => {
++            a.load32(RCX, g(rs));
++            a.alu_imm(false, 4, RCX, 31); // and ecx, 31
++            a.load64(RAX, g(rt));
++            a.shift(true, 7, RAX, None);
++            a.movsxd_rax_eax();
++            rd
++        }
++        Native::Addu | Native::Subu => {
++            a.load32(RAX, g(rs));
++            a.rm(false, &[if matches!(which, Native::Addu) { 0x03 } else { 0x2B }], RAX, g(rt));
++            a.movsxd_rax_eax();
++            rd
++        }
++        Native::Daddu => {
++            a.load64(RAX, g(rs));
++            a.rm(true, &[0x03], RAX, g(rt));
++            rd
++        }
++        Native::And | Native::Or | Native::Xor | Native::Nor => {
++            a.load64(RAX, g(rs));
++            let opc = match which {
++                Native::And => 0x23,
++                Native::Xor => 0x33,
++                _ => 0x0B,
++            };
++            a.rm(true, &[opc], RAX, g(rt));
++            if matches!(which, Native::Nor) {
++                a.b.extend_from_slice(&[0x48, 0xF7, 0xD0]); // not rax
++            }
++            rd
++        }
++        Native::Slt | Native::Sltu => {
++            a.load64(RCX, g(rs));
++            a.b.extend_from_slice(&[0x31, 0xC0]); // xor eax, eax
++            a.rm(true, &[0x3B], RCX, g(rt)); // cmp rcx, [rt]
++            a.b.extend_from_slice(&[0x0F, if matches!(which, Native::Slt) { 0x9C } else { 0x92 }, 0xC0]); // setl/setb al
++            rd
++        }
++        Native::Dsll | Native::Dsrl | Native::Dsra | Native::Dsll32 | Native::Dsrl32 | Native::Dsra32 => {
++            let (ext, by) = match which {
++                Native::Dsll => (4, sa),
++                Native::Dsrl => (5, sa),
++                Native::Dsra => (7, sa),
++                Native::Dsll32 => (4, 32 + sa),
++                Native::Dsrl32 => (5, 32 + sa),
++                _ => (7, 32 + sa),
++            };
++            a.load64(RAX, g(rt));
++            if by != 0 {
++                a.shift(true, ext, RAX, Some(by));
++            }
++            rd
++        }
++        Native::Mfhi | Native::Mflo => {
++            a.load64(RAX, if matches!(which, Native::Mfhi) { o.hi } else { o.lo });
++            rd
++        }
++        Native::Mthi | Native::Mtlo => {
++            a.load64(RAX, g(rs));
++            a.store64(RAX, if matches!(which, Native::Mthi) { o.hi } else { o.lo });
++            return false;
++        }
++        Native::Addiu => {
++            a.load32(RAX, g(rs));
++            a.alu_imm(false, 0, RAX, simm);
++            a.movsxd_rax_eax();
++            rt
++        }
++        Native::Daddiu => {
++            a.load64(RAX, g(rs));
++            a.alu_imm(true, 0, RAX, simm);
++            rt
++        }
++        Native::Slti | Native::Sltiu => {
++            a.load64(RCX, g(rs));
++            a.b.extend_from_slice(&[0x31, 0xC0]); // xor eax, eax
++            a.alu_imm(true, 7, RCX, simm); // cmp rcx, se16(imm)
++            a.b.extend_from_slice(&[0x0F, if matches!(which, Native::Slti) { 0x9C } else { 0x92 }, 0xC0]);
++            rt
++        }
++        Native::Andi => {
++            a.load32(RAX, g(rs)); // (the upper half of rs & a 16-bit value is zero)
++            a.alu_imm(false, 4, RAX, imm as i32);
++            rt
++        }
++        Native::Ori | Native::Xori => {
++            a.load64(RAX, g(rs));
++            a.alu_imm(true, if matches!(which, Native::Ori) { 1 } else { 6 }, RAX, imm as i32);
++            rt
++        }
++        Native::Lui => {
++            a.store_imm64(g(rt), ((imm as u32) << 16) as i32);
++            return rt == 0;
++        }
++        _ => unreachable!(), // (the loads and stores: emit_memory)
++    };
++    a.store64(RAX, g(target));
++    target == 0
++}
 diff --git a/src/device/dd.rs b/src/device/dd.rs
 new file mode 100644
 index 0000000..36e45c5
@@ -13040,7 +14225,7 @@ index 5186b28..4ad325b 100644
  }
  
 diff --git a/src/savestates.rs b/src/savestates.rs
-index e061f62..356c8d9 100644
+index e061f62..99668d7 100644
 --- a/src/savestates.rs
 +++ b/src/savestates.rs
 @@ -122,6 +122,8 @@ impl SavestateData {
@@ -13112,6 +14297,14 @@ index e061f62..356c8d9 100644
          {
              Some(SavestateData {
                  device: state,
+@@ -345,6 +362,7 @@ fn apply_state(device: &mut device::Device, state: &SavestateData, run_cheats: b
+         mem_addr += 4;
+     }
+ 
++    device::cpu_jit::all_lines_changed(); // (PSGopher: the recompiler's blocks are checked again)
+     for line_index in 0..512 {
+         for i in 0..8 {
+             device.memory.icache[line_index].instruction[i] =
 diff --git a/src/ui.rs b/src/ui.rs
 index d23f148..e51f562 100644
 --- a/src/ui.rs

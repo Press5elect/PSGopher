@@ -160,6 +160,8 @@ cp "$root/ps5/licenses/MIT-AMD-FidelityFX-CAS.txt" "$app/licenses/MIT-AMD-Fideli
 cp "$root/ps5/licenses/BSD-3-NVIDIA-FXAA.txt" "$app/licenses/BSD-3-NVIDIA-FXAA.txt"
 cp "$root/ps5/licenses/MIT-ParaLLEl-RSP.txt" "$app/licenses/MIT-ParaLLEl-RSP.txt"
 cp "$root/ps5/licenses/LGPL-3.0-GNU-Lightning.txt" "$app/licenses/LGPL-3.0-GNU-Lightning.txt"
+cp "$root/ps5/licenses/MIT-AMD-FidelityFX-SDK.txt" "$app/licenses/MIT-AMD-FidelityFX-SDK.txt"
+cp "$root/ps5/licenses/MIT-NVIDIA-Image-Scaling.txt" "$app/licenses/MIT-NVIDIA-Image-Scaling.txt"
 (cd "$vulkan/runtime" && sha256sum --check --strict --quiet libc.prx.sha256)
 cp "$vulkan/runtime/libc.prx" "$app/sce_module/libc.prx"
 mv "$work/eboot.elf.new" "$work/eboot.elf"

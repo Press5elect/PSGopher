@@ -4,6 +4,20 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
+- Added: **Frame Generation** (BENCH > Video; off by default) and **Frame Generation Quality**
+  (Performance, Balanced, Best): Crux2's frame generation (`ps5/framegen`, from Crux2 v1.0.24:
+  AMD FidelityFX SDK 2.3.0's optical flow with Crux2's camera, refine, verdict and composite passes,
+  and Crux2's pacer). A game that draws 30 or 20 pictures a second shows each for two or three VIs;
+  the repeats are replaced by pictures made between the last two new ones (a new picture: a new VI
+  origin). A game at 60 is left as it is; while pictures are made, everything is shown one VI later.
+  Crux2's 337 module checks pass on the PC (lavapipe, `ps5/tests/framegen`); its wiring into
+  parallel-rdp's presentation has not run anywhere yet.
+- Changed: Gopher64's pin moved to `a3b1b7402b60` (upstream's game patch, translations); PSGopher's
+  patch unchanged.
+- Added (not in BENCH): the VR4300's recompiler, `PSGOPHER_CPU_JIT=on` (`src/device/cpu_jit.rs`), off
+  by default and not offered: the same results as Gopher64's interpreter cycle for cycle in the
+  lockstep harness (`NQ2E`'s two probes, three games from boot), but 7 to 11% slower on the PC, so not
+  yet worth a setting.
 - Added: **RSP Recompiler** (BENCH > Emulation > RSP: Original, the default; Parallel; Recompiler):
   Parallel's worker runs each task in ParaLLEl-RSP's recompiled code (upstream ParaLLEl-RSP with GNU
   Lightning, `ps5/tools/fetch-parallel-rsp.sh` and `ps5/patches/parallel-rsp/ps5.patch`). Its DMAs follow

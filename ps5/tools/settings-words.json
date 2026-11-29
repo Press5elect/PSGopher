@@ -212,6 +212,14 @@
   "label": "written",
   "choices": "written"
  },
+ "frame_generation": {
+  "label": "written",
+  "choices": "written"
+ },
+ "frame_generation_quality": {
+  "label": "written",
+  "choices": "written"
+ },
  "vi_bilinear": {
   "label": "written",
   "choices": "written"

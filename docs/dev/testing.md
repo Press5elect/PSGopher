@@ -23,6 +23,18 @@ headers). Everything runs under AddressSanitizer and UBSan. The runner writes `b
 | `test_quickmenu` | the in-game quick menu over a stand-in frame (a small software rasterizer in place of the interface's overlay): each answer (resume, save and load a probe, reset, quit), one step per press, the stats overlay; pictures in `menu-pictures/quickmenu/` |
 | `test_rust_abi` | `ps5/host/rust_abi.c`: its FreeBSD 12 structures against Rust's libc's own offsets (`ps5/tests/rust_abi_offsets`, built for `x86_64-unknown-freebsd`) and the converters against FreeBSD 11 answers |
 
+## Frame generation (Crux2's module)
+
+```bash
+ps5/tests/framegen/run-framegen-tests.sh /tmp/psgopher-framegen   # a work folder outside the repository
+```
+
+The SPIR-V `ps5/framegen/ps5_compute_fx_spirv.inc` checked against its sources
+(`ps5/framegen/make-compute-fx.sh --check`), `ps5_compute_fx.cpp` compiled as the title builds it
+(volk), then Crux2's `computefx_test.cpp` on lavapipe with the sanitizers: frame generation on scenes
+whose every moment can be drawn, scene change detection, NIS (337 checks; a few minutes). Not run by
+`run-host-tests.sh`. It does not drive PSGopher's wiring in `interface.cpp`.
+
 ## The interpreters against the original (lockstep)
 
 Every change to the VR4300 or RSP interpreter must pass this against the unmodified pin before it is
