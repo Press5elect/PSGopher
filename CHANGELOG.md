@@ -29,8 +29,7 @@ Every change, the newest version first. Games are named by cartridge ID only.
   and Crux2's pacer). A game that draws 30 or 20 pictures a second shows each for two or three VIs;
   the repeats are replaced by pictures made between the last two new ones (a new picture: a new VI
   origin). A game at 60 is left as it is; while pictures are made, everything is shown one VI later.
-  Crux2's 337 module checks pass on the PC (lavapipe, `ps5/tests/framegen`); its wiring into
-  parallel-rdp's presentation has not run anywhere yet.
+  Crux2's 337 module checks pass on the PC (lavapipe, `ps5/tests/framegen`).
 - Changed: Gopher64's pin moved to `a3b1b7402b60` (upstream's game patch, translations); PSGopher's
   patch unchanged.
 - Added: **CPU** (BENCH > Emulation, and per game): Original (Gopher64's interpreter, the default),
