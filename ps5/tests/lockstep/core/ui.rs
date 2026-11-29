@@ -384,13 +384,32 @@ pub mod video {
     pub fn translate_rdp_busy_until(old_count: u64, new_count: u64) {
         super::rdp_model::translate_busy_until(old_count, new_count)
     }
+
+    /// PSGopher: called with every RDRAM range written (the CPU's, the DMAs', the RSP's worker's), when
+    /// set: the fast recompiler's page counts (cpu_jit_fast.rs); 0: none
+    pub static RDRAM_WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    #[inline(always)]
+    fn rdram_written(address: u32, length: u32) {
+        let hook = RDRAM_WRITTEN.load(std::sync::atomic::Ordering::Relaxed);
+        if hook != 0 {
+            let hook: fn(u32, u32) = unsafe { std::mem::transmute(hook) };
+            hook(address, length)
+        }
+    }
+
     pub fn check_rdram_read(_address: u32, _length: u32) {}
-    pub fn check_rdram_write(_address: u32, _length: u32) {}
+    pub fn check_rdram_write(address: u32, length: u32) {
+        rdram_written(address, length)
+    }
     // (PSGopher's RSP on a second core: rsp_parallel.rs)
     pub fn process_rdp_words(now: u64, words: &[u32]) -> u64 {
         super::rdp_model::process_words(now, words)
     }
-    pub fn check_rdram_worker(_address: u32, _length: u32, _write: bool) {}
+    pub fn check_rdram_worker(address: u32, length: u32, write: bool) {
+        if write {
+            rdram_written(address, length)
+        }
+    }
     pub fn submit_rdp_pending() {}
     pub fn onscreen_message(message: &str, _milliseconds: MESSAGE_LENGTH) {
         if std::env::var_os("LOCKSTEP_VERBOSE").is_some() {

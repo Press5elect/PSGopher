@@ -14,10 +14,20 @@ Every change, the newest version first. Games are named by cartridge ID only.
   parallel-rdp's presentation has not run anywhere yet.
 - Changed: Gopher64's pin moved to `a3b1b7402b60` (upstream's game patch, translations); PSGopher's
   patch unchanged.
-- Added (not in BENCH): the VR4300's recompiler, `PSGOPHER_CPU_JIT=on` (`src/device/cpu_jit.rs`), off
-  by default and not offered: the same results as Gopher64's interpreter cycle for cycle in the
-  lockstep harness (`NQ2E`'s two probes, three games from boot), but 7 to 11% slower on the PC, so not
-  yet worth a setting.
+- Added: **CPU** (BENCH > Emulation, and per game): Original (Gopher64's interpreter, the default),
+  **Recompiler** or **Fast Recompiler**. Recompiler (`src/device/cpu_jit.rs`) turns each 32-byte line
+  into native code (integer instructions, the loads' and stores' data-cache hits, the FPU's loads and
+  stores, branches with their delay slot) entered at any instruction and chained to the next; the
+  rest runs through Gopher64's handlers. It gives the interpreter's results cycle for cycle (the
+  lockstep harness: `NQ2E`'s two probes, three games from boot, COUNT included), but on the PC it is
+  still about 9% slower than the interpreter: the instruction cache has to be looked at on every line.
+  Fast Recompiler (`src/device/cpu_jit_fast.rs`) does not emulate the instruction cache (Salsa64's
+  way): instructions come from RDRAM, blocks of up to 64 run across lines and jump straight into the
+  next (a function's return through a one-entry cache), and a block is checked again when its 4 KB
+  page of RDRAM is written. Not Gopher64's timing: a game runs as at a higher clock (`NQ2E`'s probe:
+  491 pictures in 600 VIs where Original draws 396). On the PC it costs about 17% less host time an
+  instruction than Original's interpreter, and is identical, state for state, to the same mode
+  interpreted (`PSGOPHER_CPU_JIT=fastinterp`, the lockstep harness's trace comparison).
 - Added: **RSP Recompiler** (BENCH > Emulation > RSP: Original, the default; Parallel; Recompiler):
   Parallel's worker runs each task in ParaLLEl-RSP's recompiled code (upstream ParaLLEl-RSP with GNU
   Lightning, `ps5/tools/fetch-parallel-rsp.sh` and `ps5/patches/parallel-rsp/ps5.patch`). Its DMAs follow

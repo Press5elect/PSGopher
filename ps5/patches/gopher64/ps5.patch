@@ -3262,19 +3262,20 @@ index 0000000..3039335
 +    0x00000056, 0x0003003e, 0x0000004e, 0x00000057, 0x000100fd, 0x00010038,
 +};
 diff --git a/src/device.rs b/src/device.rs
-index ced2472..72b81d4 100644
+index ced2472..8217580 100644
 --- a/src/device.rs
 +++ b/src/device.rs
-@@ -27,6 +27,8 @@ pub mod cop1;
+@@ -27,6 +27,9 @@ pub mod cop1;
  pub mod cop2;
  pub mod cpu;
  pub mod cpu_instructions;
 +pub mod cpu_jit;
++pub mod cpu_jit_fast;
 +pub mod dd;
  pub mod events;
  pub mod exceptions;
  pub mod fpu_instructions;
-@@ -40,6 +42,7 @@ pub mod rdram;
+@@ -40,6 +43,7 @@ pub mod rdram;
  pub mod ri;
  pub mod rsp_cpu;
  pub mod rsp_interface;
@@ -3282,7 +3283,7 @@ index ced2472..72b81d4 100644
  pub mod rsp_su_instructions;
  pub mod rsp_vu_instructions;
  pub mod si;
-@@ -47,12 +50,31 @@ pub mod tlb;
+@@ -47,12 +51,31 @@ pub mod tlb;
  pub mod unmapped;
  pub mod vi;
  
@@ -3314,7 +3315,7 @@ index ced2472..72b81d4 100644
  ) {
      device.cpu.overclock = game_settings.overclock;
      if game_settings.disable_expansion_pak {
-@@ -63,7 +85,17 @@ pub fn run_game(
+@@ -63,7 +86,17 @@ pub fn run_game(
          device.ui.savestate.load_state = true;
      }
  
@@ -3333,7 +3334,7 @@ index ced2472..72b81d4 100644
  
      // rdram pointer is shared with parallel-rdp and retroachievements
      rdram::init(device);
-@@ -74,11 +106,8 @@ pub fn run_game(
+@@ -74,11 +107,8 @@ pub fn run_game(
  
      // must be after video init
      if let Some(netplay_config) = &netplay_config {
@@ -3347,7 +3348,7 @@ index ced2472..72b81d4 100644
          if device.netplay.is_none() {
              ui::input::close(&mut device.ui);
              ui::audio::close(&mut device.ui);
-@@ -91,7 +120,8 @@ pub fn run_game(
+@@ -91,7 +121,8 @@ pub fn run_game(
  
      // must be after video init
      let (discord_watch_tx, discord_handle) = if ra_config.enabled && device.netplay.is_none() {
@@ -3357,7 +3358,7 @@ index ced2472..72b81d4 100644
      } else {
          (None, None)
      };
-@@ -113,18 +143,18 @@ pub fn run_game(
+@@ -113,18 +144,19 @@ pub fn run_game(
      ui::storage::format_saves(device);
  
      if !retroachievements::get_hardcore() {
@@ -3371,6 +3372,7 @@ index ced2472..72b81d4 100644
  
 +    dd::start(device);
 +    cpu_jit::init(); // (PSGopher: the VR4300's recompiler, PSGOPHER_CPU_JIT; off by default)
++    cpu_jit_fast::init(); // (and its fast mode, PSGOPHER_CPU_JIT=fast)
      cpu::run(device);
 +    rsp_parallel::join(device); // (PSGopher: a task on the worker finished before the game ends)
  
@@ -3381,7 +3383,7 @@ index ced2472..72b81d4 100644
  
      if let Some(netplay) = &mut device.netplay {
          netplay::close(netplay);
-@@ -284,6 +314,8 @@ pub struct Device {
+@@ -284,6 +316,8 @@ pub struct Device {
      pub vru: controller::vru::Vru,
      pub transferpaks: [controller::transferpak::TransferPak; 4],
      pub cheats: cheats::Cheats,
@@ -3390,7 +3392,7 @@ index ced2472..72b81d4 100644
  }
  
  pub fn zero_m128i() -> __m128i {
-@@ -311,6 +343,9 @@ impl Device {
+@@ -311,6 +345,9 @@ impl Device {
              dst.clone_state_from(src);
          }
          self.cheats.clone_from(&device.cheats);
@@ -3400,7 +3402,7 @@ index ced2472..72b81d4 100644
      }
  
      pub fn new(with_ui: bool) -> Box<Device> {
-@@ -401,6 +436,8 @@ impl Device {
+@@ -401,6 +438,8 @@ impl Device {
                  }; events::EVENT_TYPE_COUNT],
                  next_event_count: u64::MAX,
                  next_event: events::EVENT_TYPE_NONE,
@@ -3409,7 +3411,7 @@ index ced2472..72b81d4 100644
              },
              pif: pif::Pif {
                  rom: [0; 1984],
-@@ -468,6 +505,7 @@ impl Device {
+@@ -468,6 +507,7 @@ impl Device {
                          func: rsp_su_instructions::reserved,
                          opcode: 0,
                          instruction_type: rsp_cpu::InstructionType::Su,
@@ -3417,7 +3419,7 @@ index ced2472..72b81d4 100644
                      }; 0x1000 / 4],
                      last_instruction_type: rsp_cpu::InstructionType::Su,
                      instruction_type: rsp_cpu::InstructionType::Su,
-@@ -511,6 +549,7 @@ impl Device {
+@@ -511,6 +551,7 @@ impl Device {
                  last_status_value: None,
                  run_after_dma: false,
                  pending_status: 0,
@@ -3425,7 +3427,7 @@ index ced2472..72b81d4 100644
                  fifo: [rsp_interface::RspDma {
                      dir: rsp_interface::DmaDir::None,
                      length: 0,
-@@ -571,6 +610,7 @@ impl Device {
+@@ -571,6 +612,7 @@ impl Device {
                  boot: true,
                  enabled: false,
              },
@@ -4539,7 +4541,7 @@ index 1fe4cbb..b8a2b7c 100644
      device.cpu.cop1.instrs = [
          device::cop1::mfc1,           // 0
 diff --git a/src/device/cpu.rs b/src/device/cpu.rs
-index 07aedb0..8d8cf2c 100644
+index 07aedb0..535adff 100644
 --- a/src/device/cpu.rs
 +++ b/src/device/cpu.rs
 @@ -41,23 +41,40 @@ pub struct Cpu {
@@ -4625,10 +4627,13 @@ index 07aedb0..8d8cf2c 100644
      };
  
      map_instructions(device);
-@@ -259,62 +300,85 @@ pub fn in_delay_slot_taken(device: &device::Device) -> bool {
+@@ -259,62 +300,91 @@ pub fn in_delay_slot_taken(device: &device::Device) -> bool {
  }
  
  pub fn run(device: &mut device::Device) {
++    if device::cpu_jit_fast::FAST.load(std::sync::atomic::Ordering::Relaxed) {
++        return device::cpu_jit_fast::run_fast(device); // (PSGopher: the fast recompiler's mode)
++    }
 +    if device::cpu_jit::ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
 +        return run_recompiled(device); // (PSGopher: BENCH > Emulation > CPU, Recompiler)
 +    }
@@ -4711,6 +4716,7 @@ index 07aedb0..8d8cf2c 100644
 +fn run_recompiled(device: &mut device::Device) {
 +    device.cpu.running = true;
 +    while device.cpu.running {
++        device::cpu_jit::flush_if_full();
 +        device.cpu.gpr[0] = 0; // gpr 0 is read only
 +        let pc = device.cpu.pc;
 +        if (pc & !0x1F) | 1 != device.cpu.icache_fetch_tag
@@ -4732,7 +4738,9 @@ index 07aedb0..8d8cf2c 100644
 +                    device::events::trigger_event(device)
 +                }
 +                if !check {
-+                    // an event falls in the block's first run: this instruction, interpreted
++                    // an event falls in the run a block (this one, or one it went on to) starts
++                    // with: that instruction, interpreted (its line is the last fetch's)
++                    let pc = device.cpu.pc;
 +                    device.cpu.gpr[0] = 0;
 +                    device.cpu.pc_phys = device.cpu.icache_fetch_phys | (pc & 0x1F);
 +                    let line = &device.memory.icache[device::cache::icache_line(pc)];
@@ -4757,7 +4765,7 @@ index 07aedb0..8d8cf2c 100644
          }
          device::cop0::add_cycles(device, 1);
          if device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > device.cpu.next_event_count {
-@@ -322,3 +386,78 @@ pub fn run(device: &mut device::Device) {
+@@ -322,3 +392,78 @@ pub fn run(device: &mut device::Device) {
          }
      }
  }
@@ -5178,10 +5186,10 @@ index 6496c9b..268d430 100644
          device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16)),
 diff --git a/src/device/cpu_jit.rs b/src/device/cpu_jit.rs
 new file mode 100644
-index 0000000..2a02c1f
+index 0000000..50697dc
 --- /dev/null
 +++ b/src/device/cpu_jit.rs
-@@ -0,0 +1,911 @@
+@@ -0,0 +1,1304 @@
 +// PSGopher: the VR4300's recompiler (BENCH > Emulation > CPU, Recompiler; off by default: the
 +// interpreter, cpu.rs, is Gopher64's own and the default).
 +//
@@ -5202,6 +5210,15 @@ index 0000000..2a02c1f
 +use crate::device;
 +use std::sync::atomic::{AtomicBool, Ordering};
 +
++pub static FLUSH: AtomicBool = AtomicBool::new(false);
++/// cpu::run_recompiled, at the top of its loop: the code memory emptied when it was full
++#[inline(always)]
++pub fn flush_if_full() {
++    if FLUSH.load(Ordering::Relaxed) {
++        FLUSH.store(false, Ordering::Relaxed);
++        cache().clear();
++    }
++}
 +pub static ENABLED: AtomicBool = AtomicBool::new(false);
 +
 +pub fn init() {
@@ -5222,9 +5239,9 @@ index 0000000..2a02c1f
 +    fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
 +}
 +
-+const CODE_BYTES: usize = 32 << 20;
++pub(super) const CODE_BYTES: usize = 32 << 20;
 +
-+fn code_region() -> *mut u8 {
++pub(super) fn code_region() -> *mut u8 {
 +    #[cfg(target_vendor = "sie")]
 +    unsafe {
 +        // read-write-execute direct memory near the title's code (ps5platform/exec.h)
@@ -5284,6 +5301,15 @@ index 0000000..2a02c1f
 +#[inline(always)]
 +fn cache() -> &'static mut Cache {
 +    let c = unsafe { &mut *CACHE.0.get() };
++    if let Some(c) = c {
++        return c;
++    }
++    cache_make(c)
++}
++
++#[cold]
++#[inline(never)]
++fn cache_make(c: &'static mut Option<Cache>) -> &'static mut Cache {
 +    c.get_or_insert_with(|| Cache {
 +        region: std::ptr::null_mut(),
 +        used: 0,
@@ -5326,7 +5352,7 @@ index 0000000..2a02c1f
 +
 +// ---------------------------------------------------------------------------- the loop's side
 +
-+type Code = unsafe extern "C" fn(*mut device::Device) -> u32;
++pub(super) type Code = unsafe extern "C" fn(*mut device::Device) -> u32;
 +
 +/// cpu::run_recompiled, at an instruction of the line the last fetch hit (icache_fetch_* set as
 +/// fetch_and_execute sets them, gpr 0 cleared, out of a delay slot): runs the line's compiled code
@@ -5335,6 +5361,14 @@ index 0000000..2a02c1f
 +/// before running anything, because an event falls inside its run of instructions).
 +#[inline]
 +pub fn run_block(device: &mut device::Device) -> Option<bool> {
++    let at = entry_of(device)?;
++    let code: Code = unsafe { std::mem::transmute(at) };
++    Some(unsafe { code(device) } != 0)
++}
++
++// the entry of the code for the PC (in the line the last fetch hit)
++#[inline(always)]
++fn entry_of(device: &mut device::Device) -> Option<usize> {
 +    let pc = device.cpu.pc;
 +    let line_index = device::cache::icache_line(pc);
 +    let item = ((pc >> 2) & 7) as usize;
@@ -5342,13 +5376,11 @@ index 0000000..2a02c1f
 +    let phys = device.cpu.icache_fetch_phys;
 +    let c = cache();
 +    let f = &c.front[line_index];
-+    let at = if f.code != 0 && f.pc == base && f.phys == phys as u32 && f.fills == c.gens[line_index] {
-+        f.code + f.entry[item] as usize
++    if f.code != 0 && f.pc == base && f.phys == phys as u32 && f.fills == c.gens[line_index] {
++        Some(f.code + f.entry[item] as usize)
 +    } else {
-+        find(device, c, base, phys, line_index, item)?
-+    };
-+    let code: Code = unsafe { std::mem::transmute(at) };
-+    Some(unsafe { code(device) } != 0)
++        find(device, c, base, phys, line_index, item)
++    }
 +}
 +
 +// The line's block from blocks (its words compared with the line's when it was filled since), or
@@ -5466,10 +5498,37 @@ index 0000000..2a02c1f
 +    1
 +}
 +
++// The loop's work between two blocks, for a block's end: out (0) when the loop has something to
++// do (an event is due, the CPU stopped, a branch state) or the next instruction's line does not
++// hit; else register 0 cleared and the entry of the next instruction's code (compiled if need be).
++extern "C" fn jit_next(device: *mut device::Device) -> usize {
++    let device = unsafe { &mut *device };
++    if device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > device.cpu.next_event_count
++        || !device.cpu.running
++        || !matches!(device.cpu.branch_state.state, device::cpu::State::Step)
++    {
++        return 0;
++    }
++    device.cpu.gpr[0] = 0;
++    let pc = device.cpu.pc;
++    if (pc & !0x1F) | 1 != device.cpu.icache_fetch_tag {
++        // (cpu::run_recompiled's: a KSEG0 line that hits)
++        if pc & 0xE0000000 == 0x80000000
++            && device::cache::icache_hit(device, device::cache::icache_line(pc), pc & 0x1FFFFFFF)
++        {
++            device.cpu.icache_fetch_phys = (pc & 0x1FFFFFFF) & !0x1F;
++            device.cpu.icache_fetch_tag = (pc & !0x1F) | 1;
++        } else {
++            return 0;
++        }
++    }
++    entry_of(device).unwrap_or(0)
++}
++
 +// ---------------------------------------------------------------------------- compiling
 +
 +#[derive(Clone, Copy, PartialEq)]
-+enum Native {
++pub(super) enum Native {
 +    Sll, Srl, Sra, Sllv, Srlv, Srav,
 +    Addu, Subu, And, Or, Xor, Nor, Slt, Sltu, Daddu,
 +    Dsll, Dsrl, Dsra, Dsll32, Dsrl32, Dsra32,
@@ -5478,29 +5537,32 @@ index 0000000..2a02c1f
 +    // the loads and stores' data-cache hit at a KSEG0 address (memory.rs's read_hit, write_hit);
 +    // anything else goes to the handler
 +    Lb, Lbu, Lh, Lhu, Lw, Lwu, Ld, Sb, Sh, Sw, Sd,
++    // and the FPU's (cop1.rs: with Status.CU1 set; FR either way)
++    Lwc1, Ldc1, Swc1, Sdc1,
 +}
 +
 +impl Native {
 +    // the cycles it adds when it runs here: the loop's one, and read_hit's one a word
-+    fn cycles(self) -> u64 {
++    pub(super) fn cycles(self) -> u64 {
 +        match self {
-+            Native::Lb | Native::Lbu | Native::Lh | Native::Lhu | Native::Lw | Native::Lwu => 2,
-+            Native::Ld => 3,
++            Native::Lb | Native::Lbu | Native::Lh | Native::Lhu | Native::Lw | Native::Lwu | Native::Lwc1 => 2,
++            Native::Ld | Native::Ldc1 => 3,
 +            _ => 1,
 +        }
 +    }
-+    fn memory(self) -> bool {
++    pub(super) fn memory(self) -> bool {
 +        matches!(
 +            self,
 +            Native::Lb | Native::Lbu | Native::Lh | Native::Lhu | Native::Lw | Native::Lwu | Native::Ld
 +                | Native::Sb | Native::Sh | Native::Sw | Native::Sd
++                | Native::Lwc1 | Native::Ldc1 | Native::Swc1 | Native::Sdc1
 +        )
 +    }
 +}
 +
 +// By the opcode, as cpu::decode_opcode's tables map it (not by the handler's address: the compiler
 +// may fold handlers with the same body into one)
-+fn native_of(op: u32) -> Option<Native> {
++pub(super) fn native_of(op: u32) -> Option<Native> {
 +    use Native::*;
 +    Some(match op >> 26 {
 +        0 => match op & 0x3F {
@@ -5515,27 +5577,32 @@ index 0000000..2a02c1f
 +        25 => Daddiu,
 +        32 => Lb, 33 => Lh, 35 => Lw, 36 => Lbu, 37 => Lhu, 39 => Lwu, 55 => Ld,
 +        40 => Sb, 41 => Sh, 43 => Sw, 63 => Sd,
++        49 => Lwc1, 53 => Ldc1, 57 => Swc1, 61 => Sdc1,
 +        _ => return None,
 +    })
 +}
 +
 +// the Device's fields the code reaches, from its base (rbx)
-+struct Offsets {
-+    gpr: i32,
-+    hi: i32,
-+    lo: i32,
-+    pc: i32,
-+    pc_phys: i32,
-+    count: i32,
-+    next_event: i32,
-+    dline: i32,
-+    dvalid: i32,
-+    ddirty: i32,
-+    dtag: i32,
-+    dwords: i32,
++pub(super) struct Offsets {
++    pub(super) gpr: i32,
++    pub(super) hi: i32,
++    pub(super) lo: i32,
++    pub(super) bpc: i32,
++    pub(super) running: i32,
++    pub(super) status: i32,
++    pub(super) fgr: i32,
++    pub(super) pc: i32,
++    pub(super) pc_phys: i32,
++    pub(super) count: i32,
++    pub(super) next_event: i32,
++    pub(super) dline: i32,
++    pub(super) dvalid: i32,
++    pub(super) ddirty: i32,
++    pub(super) dtag: i32,
++    pub(super) dwords: i32,
 +}
 +
-+fn offsets() -> Offsets {
++pub(super) fn offsets() -> Offsets {
 +    use std::mem::offset_of;
 +    let cpu = offset_of!(device::Device, cpu);
 +    let c = |o: usize| (cpu + o) as i32;
@@ -5544,6 +5611,12 @@ index 0000000..2a02c1f
 +        gpr: c(offset_of!(device::cpu::Cpu, gpr)),
 +        hi: c(offset_of!(device::cpu::Cpu, hi)),
 +        lo: c(offset_of!(device::cpu::Cpu, lo)),
++        bpc: c(offset_of!(device::cpu::Cpu, branch_state) + offset_of!(device::cpu::BranchState, pc)),
++        running: c(offset_of!(device::cpu::Cpu, running)),
++        status: c(offset_of!(device::cpu::Cpu, cop0)
++            + offset_of!(device::cop0::Cop0, regs)
++            + 8 * device::cop0::COP0_STATUS_REG),
++        fgr: c(offset_of!(device::cpu::Cpu, cop1) + offset_of!(device::cop1::Cop1, fgr)),
 +        pc: c(offset_of!(device::cpu::Cpu, pc)),
 +        pc_phys: c(offset_of!(device::cpu::Cpu, pc_phys)),
 +        count: c(offset_of!(device::cpu::Cpu, cop0)
@@ -5559,34 +5632,42 @@ index 0000000..2a02c1f
 +}
 +
 +// x86-64 registers (none of r8-r15: no REX.R/B needed)
-+const RAX: u8 = 0;
-+const RCX: u8 = 1;
-+const RDX: u8 = 2;
-+const RBX: u8 = 3;
-+const RSI: u8 = 6;
-+const RDI: u8 = 7;
++pub(super) const RAX: u8 = 0;
++pub(super) const RCX: u8 = 1;
++pub(super) const RDX: u8 = 2;
++pub(super) const RBX: u8 = 3;
++pub(super) const RSI: u8 = 6;
++pub(super) const RDI: u8 = 7;
 +
-+struct Asm {
-+    b: Vec<u8>,
++pub(super) struct Asm {
++    pub(super) b: Vec<u8>,
 +    // jcc rel32s to patch to an exit stub: (place, the value to return)
-+    exits: Vec<(usize, bool)>,
++    pub(super) exits: Vec<(usize, u8)>, // (rel32 to patch, 0: return 0, 1: return 1, 2: on to the next block)
 +    // the data-cache misses: (the jumps to patch, the instruction's index in the line, the cycles
 +    // to take back)
-+    misses: Vec<(Vec<usize>, usize, u64)>,
++    pub(super) misses: Vec<(Vec<usize>, usize, u64)>,
++    pub(super) misses_done: Vec<usize>, // (a forward jump being emitted)
++    // the fixed PC the next link() goes to, when known, and the links with one (cpu_jit_fast.rs
++    // chains them)
++    pub(super) target: Option<u64>,
++    pub(super) link_pcs: Vec<(usize, u64)>,
++    // the next link() goes to a PC known only when it runs (jr, jalr), and those links
++    pub(super) dynamic: bool,
++    pub(super) link_dyn: Vec<usize>,
 +}
 +
 +impl Asm {
-+    fn byte(&mut self, x: u8) {
++    pub(super) fn byte(&mut self, x: u8) {
 +        self.b.push(x)
 +    }
-+    fn bytes(&mut self, x: &[u8]) {
++    pub(super) fn bytes(&mut self, x: &[u8]) {
 +        self.b.extend_from_slice(x)
 +    }
-+    fn i32(&mut self, x: i32) {
++    pub(super) fn i32(&mut self, x: i32) {
 +        self.b.extend_from_slice(&x.to_le_bytes())
 +    }
 +    // op reg, [rbx + disp32] (REX.W when w)
-+    fn rm(&mut self, w: bool, op: &[u8], reg: u8, disp: i32) {
++    pub(super) fn rm(&mut self, w: bool, op: &[u8], reg: u8, disp: i32) {
 +        if w {
 +            self.byte(0x48);
 +        }
@@ -5595,7 +5676,7 @@ index 0000000..2a02c1f
 +        self.i32(disp);
 +    }
 +    // op reg, [rbx + index + disp32]
-+    fn rmx(&mut self, w: bool, op: &[u8], reg: u8, index: u8, disp: i32) {
++    pub(super) fn rmx(&mut self, w: bool, op: &[u8], reg: u8, index: u8, disp: i32) {
 +        if w {
 +            self.byte(0x48);
 +        }
@@ -5604,23 +5685,23 @@ index 0000000..2a02c1f
 +        self.byte((index << 3) | RBX); // scale 1
 +        self.i32(disp);
 +    }
-+    fn load32(&mut self, reg: u8, disp: i32) {
++    pub(super) fn load32(&mut self, reg: u8, disp: i32) {
 +        self.rm(false, &[0x8B], reg, disp)
 +    }
-+    fn load64(&mut self, reg: u8, disp: i32) {
++    pub(super) fn load64(&mut self, reg: u8, disp: i32) {
 +        self.rm(true, &[0x8B], reg, disp)
 +    }
-+    fn store64(&mut self, reg: u8, disp: i32) {
++    pub(super) fn store64(&mut self, reg: u8, disp: i32) {
 +        self.rm(true, &[0x89], reg, disp)
 +    }
 +    // mov qword [rbx + disp], imm32 (sign-extended)
-+    fn store_imm64(&mut self, disp: i32, imm: i32) {
++    pub(super) fn store_imm64(&mut self, disp: i32, imm: i32) {
 +        self.bytes(&[0x48, 0xC7, 0x80 | RBX]);
 +        self.i32(disp);
 +        self.i32(imm);
 +    }
 +    // a 64-bit value into [rbx + disp]: an imm32 when it sign-extends to it (KSEG0's addresses do)
-+    fn store_value(&mut self, disp: i32, v: u64) {
++    pub(super) fn store_value(&mut self, disp: i32, v: u64) {
 +        if v as i64 == v as i32 as i64 {
 +            self.store_imm64(disp, v as i32);
 +        } else {
@@ -5628,18 +5709,18 @@ index 0000000..2a02c1f
 +            self.store64(RAX, disp);
 +        }
 +    }
-+    fn jcc(&mut self, cc: u8) -> usize {
++    pub(super) fn jcc(&mut self, cc: u8) -> usize {
 +        self.bytes(&[0x0F, 0x80 | cc]);
 +        let at = self.b.len();
 +        self.i32(0);
 +        at
 +    }
-+    fn patch(&mut self, at: usize) {
++    pub(super) fn patch(&mut self, at: usize) {
 +        let here = self.b.len();
 +        self.b[at..at + 4].copy_from_slice(&((here - (at + 4)) as i32).to_le_bytes());
 +    }
 +    // op r(32/64), imm32: 81 /ext
-+    fn alu_imm(&mut self, w: bool, ext: u8, reg: u8, imm: i32) {
++    pub(super) fn alu_imm(&mut self, w: bool, ext: u8, reg: u8, imm: i32) {
 +        if w {
 +            self.byte(0x48);
 +        }
@@ -5648,7 +5729,7 @@ index 0000000..2a02c1f
 +        self.i32(imm);
 +    }
 +    // op dst, src (32/64): op /r with mod 11
-+    fn rr(&mut self, w: bool, op: u8, dst: u8, src: u8) {
++    pub(super) fn rr(&mut self, w: bool, op: u8, dst: u8, src: u8) {
 +        if w {
 +            self.byte(0x48);
 +        }
@@ -5656,7 +5737,7 @@ index 0000000..2a02c1f
 +        self.byte(0xC0 | (src << 3) | dst);
 +    }
 +    // shift r by imm8 (C1 /ext) or by cl (D3 /ext)
-+    fn shift(&mut self, w: bool, ext: u8, reg: u8, by: Option<u8>) {
++    pub(super) fn shift(&mut self, w: bool, ext: u8, reg: u8, by: Option<u8>) {
 +        if w {
 +            self.byte(0x48);
 +        }
@@ -5672,53 +5753,106 @@ index 0000000..2a02c1f
 +            }
 +        }
 +    }
-+    fn movsxd_rax_eax(&mut self) {
++    pub(super) fn movsxd_rax_eax(&mut self) {
 +        self.bytes(&[0x48, 0x63, 0xC0]);
 +    }
-+    fn mov_imm64(&mut self, reg: u8, imm: u64) {
++    pub(super) fn mov_imm64(&mut self, reg: u8, imm: u64) {
 +        self.byte(0x48);
 +        self.byte(0xB8 + reg);
 +        self.bytes(&imm.to_le_bytes());
 +    }
-+    fn mov_imm32(&mut self, reg: u8, imm: u32) {
++    pub(super) fn mov_imm32(&mut self, reg: u8, imm: u32) {
 +        self.byte(0xB8 + reg);
 +        self.bytes(&imm.to_le_bytes());
 +    }
-+    fn call(&mut self, target: usize) {
++    pub(super) fn call(&mut self, target: usize) {
 +        self.mov_imm64(RAX, target as u64);
 +        self.bytes(&[0xFF, 0xD0]); // call rax
 +    }
 +    // a conditional exit to a stub that returns check
-+    fn exit_if(&mut self, cc: u8, check: bool) {
++    // a conditional exit: check true goes on to the next block (jit_next; out returning 1 when
++    // it cannot), false returns 0
++    pub(super) fn exit_if(&mut self, cc: u8, check: bool) {
 +        let at = self.jcc(cc);
-+        self.exits.push((at, check));
++        self.exits.push((at, if check { 2 } else { 0 }));
++    }
++    // on to the next block (jit_next), unconditionally
++    pub(super) fn link(&mut self) {
++        self.byte(0xE9);
++        let at = self.b.len();
++        self.i32(0);
++        self.exits.push((at, 2));
++        if let Some(t) = self.target.take() {
++            self.link_pcs.push((at, t));
++        } else if std::mem::take(&mut self.dynamic) {
++            self.link_dyn.push(at);
++        }
++    }
++    // sub qword [rbx + disp], imm32
++    pub(super) fn sub_mem(&mut self, disp: i32, v: i32) {
++        self.bytes(&[0x48, 0x81, 0xAB]);
++        self.i32(disp);
++        self.i32(v);
 +    }
 +    // mov eax, value; pop rbx; ret
-+    fn ret(&mut self, value: u32) {
++    pub(super) fn ret(&mut self, value: u32) {
 +        self.mov_imm32(RAX, value);
 +        self.byte(0x5B);
 +        self.byte(0xC3);
 +    }
 +}
 +
-+const CC_E: u8 = 0x4;
-+const CC_NE: u8 = 0x5;
-+const CC_A: u8 = 0x7;
++pub(super) const CC_E: u8 = 0x4;
++pub(super) const CC_NE: u8 = 0x5;
++pub(super) const CC_A: u8 = 0x7;
 +
 +fn compile(device: &device::Device, c: &mut Cache, base: u64, phys: u64, line_index: usize) -> Option<Block> {
 +    let o = offsets();
 +    let line = &device.memory.icache[line_index];
-+    let mut a = Asm { b: Vec::with_capacity(1024), exits: Vec::new(), misses: Vec::new() };
++    let mut a = Asm { b: Vec::with_capacity(1024), exits: Vec::new(), misses: Vec::new(), misses_done: Vec::new(), target: None, link_pcs: Vec::new(), dynamic: false, link_dyn: Vec::new() };
 +    let pc_of = |k: usize| base + 4 * k as u64;
 +    let phys_of = |k: usize| phys + 4 * k as u64;
-+    let natives: Vec<Option<Native>> = (0..8).map(|k| native_of(line.words[k])).collect();
-+    // each instruction's run of native instructions: its end, and its cycles from it to the end
++    // what each instruction is: native, a branch run here with its delay slot (the next, native,
++    // instruction), that delay slot, or the interpreter's handler
++    let mut slots = [Slot::Handler; 8];
++    let mut k = 0;
++    while k < 8 {
++        let n = native_of(line.words[k]);
++        if let Some(br) = branch_of(line.words[k], pc_of(k))
++            && k + 1 < 8
++            && let Some(ds) = native_of(line.words[k + 1])
++            && !ds.memory()
++        {
++            slots[k] = Slot::Branch(br);
++            slots[k + 1] = Slot::Ds(ds);
++            k += 2;
++            continue;
++        }
++        if let Some(n) = n {
++            slots[k] = Slot::Native(n);
++        }
++        k += 1;
++    }
++    // each instruction's run of native instructions (a branch and its delay slot end one): its
++    // end, and its cycles from it to the end (a delay slot entered alone: its own)
 +    let mut run_end = [0usize; 8];
 +    let mut rest = [0u64; 9];
 +    for k in (0..8).rev() {
-+        if let Some(n) = natives[k] {
-+            run_end[k] = if k + 1 < 8 && natives[k + 1].is_some() { run_end[k + 1] } else { k + 1 };
-+            rest[k] = n.cycles() + if run_end[k] > k + 1 { rest[k + 1] } else { 0 };
++        match slots[k] {
++            Slot::Native(n) => {
++                let on = k + 1 < 8 && matches!(slots[k + 1], Slot::Native(_) | Slot::Branch(_));
++                run_end[k] = if on { run_end[k + 1] } else { k + 1 };
++                rest[k] = n.cycles() + if on { rest[k + 1] } else { 0 };
++            }
++            Slot::Branch(_) => {
++                run_end[k] = k + 2;
++                rest[k] = 2;
++            }
++            Slot::Ds(_) => {
++                run_end[k] = k + 1;
++                rest[k] = 1;
++            }
++            Slot::Handler => {}
 +        }
 +    }
 +    // the straight line, from the first instruction; entering at an instruction jumps to its
@@ -5727,9 +5861,9 @@ index 0000000..2a02c1f
 +    // the last instruction wrote register 0, which the loop clears before the next one
 +    let mut r0_written = false;
 +    for k in 0..8 {
-+        match natives[k] {
-+            Some(n) => {
-+                if k > 0 && natives[k - 1].is_none() {
++        match slots[k] {
++            Slot::Native(_) | Slot::Branch(_) => {
++                if k > 0 && matches!(slots[k - 1], Slot::Handler) {
 +                    // into a run after a handler: no event inside it, else out (the PC is its first)
 +                    precheck(&mut a, &o, rest[k], true);
 +                }
@@ -5738,21 +5872,33 @@ index 0000000..2a02c1f
 +                    // (entered here, register 0 is already clear: the store is harmless)
 +                    a.store_imm64(o.gpr, 0);
 +                }
-+                r0_written = if n.memory() {
-+                    emit_memory(&mut a, &o, n, line.words[k], k, rest[k])
-+                } else {
-+                    emit_native(&mut a, &o, n, line.words[k])
-+                };
-+                if run_end[k] == k + 1 {
-+                    // the run's end: the PC after it, and its last physical PC, as the loop leaves them
-+                    a.store_value(o.pc, pc_of(k + 1));
-+                    a.store_value(o.pc_phys, phys_of(k));
-+                    if k + 1 == 8 {
-+                        a.ret(1);
++                match slots[k] {
++                    Slot::Native(n) => {
++                        r0_written = if n.memory() {
++                            emit_memory(&mut a, &o, n, line.words[k], k, rest[k])
++                        } else {
++                            emit_native(&mut a, &o, n, line.words[k])
++                        };
++                        if run_end[k] == k + 1 {
++                            // the run's end: the PC after it, and its last physical PC, as the loop
++                            // leaves them
++                            a.store_value(o.pc, pc_of(k + 1));
++                            a.store_value(o.pc_phys, phys_of(k));
++                            if k + 1 == 8 {
++                                a.link();
++                            }
++                        }
 +                    }
++                    Slot::Branch(br) => {
++                        let Slot::Ds(ds) = slots[k + 1] else { unreachable!() };
++                        emit_branch(&mut a, &o, br, line.words[k], ds, line.words[k + 1], pc_of(k), phys_of(k), k);
++                        r0_written = false;
++                    }
++                    _ => unreachable!(),
 +                }
 +            }
-+            None => {
++            Slot::Ds(_) => {} // (its own entry, below)
++            Slot::Handler => {
 +                body[k] = a.b.len();
 +                // the interpreter's handler, as the loop runs it (the PC is stored): jit_handler
 +                a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
@@ -5760,7 +5906,7 @@ index 0000000..2a02c1f
 +                a.call(jit_handler as extern "C" fn(*mut device::Device, u32) -> u32 as usize);
 +                r0_written = true; // (the handler may have written it: a load to register 0)
 +                if k + 1 == 8 {
-+                    a.ret(1);
++                    a.link();
 +                } else {
 +                    a.bytes(&[0x85, 0xC0]); // test eax, eax
 +                    a.exit_if(CC_NE, true);
@@ -5769,20 +5915,29 @@ index 0000000..2a02c1f
 +        }
 +    }
 +    // the entries: each a function (rbx the Device); into a run, no event inside the rest of it,
-+    // else out with nothing run
++    // else out with nothing run. A delay slot entered (a jump to it, not its branch) runs alone.
 +    let mut entry = [0u16; 8];
 +    for k in 0..8 {
 +        entry[k] = a.b.len() as u16;
 +        a.byte(0x53); // push rbx
 +        a.bytes(&[0x48, 0x89, 0xFB]); // mov rbx, rdi
-+        if natives[k].is_some() {
-+            precheck(&mut a, &o, rest[k], false);
++        match slots[k] {
++            Slot::Ds(n) => {
++                precheck(&mut a, &o, 1, false);
++                emit_native(&mut a, &o, n, line.words[k]);
++                a.store_value(o.pc, pc_of(k + 1));
++                a.store_value(o.pc_phys, phys_of(k));
++                a.link();
++                continue;
++            }
++            Slot::Native(_) | Slot::Branch(_) => precheck(&mut a, &o, rest[k], false),
++            Slot::Handler => {}
 +        }
 +        a.byte(0xE9); // jmp body[k]
 +        let rel = body[k] as i64 - (a.b.len() as i64 + 4);
 +        a.i32(rel as i32);
 +    }
-+    // the data-cache misses: jit_miss
++    // the data-cache misses (and a jr or jalr to a misaligned address): jit_miss, then on
 +    for (jumps, k, back) in std::mem::take(&mut a.misses) {
 +        for at in jumps {
 +            a.patch(at);
@@ -5791,18 +5946,28 @@ index 0000000..2a02c1f
 +        a.mov_imm32(RSI, k as u32);
 +        a.mov_imm32(RDX, back as u32);
 +        a.call(jit_miss as extern "C" fn(*mut device::Device, u32, u32) -> u32 as usize);
-+        a.byte(0x5B); // pop rbx
-+        a.byte(0xC3); // ret (1)
++        a.link();
 +    }
-+    // the exits: one for each value returned
++    // the exits: return 0, return 1, and on to the next block (jit_next's entry, jumped to with
++    // the Device as its argument: it returns to this code's caller)
 +    let exits = std::mem::take(&mut a.exits);
-+    let mut stub = [0usize; 2];
-+    for (v, at) in stub.iter_mut().enumerate() {
-+        *at = a.b.len();
-+        a.ret(v as u32);
-+    }
-+    for (at, check) in exits {
-+        let rel = stub[check as usize] as i64 - (at as i64 + 4);
++    let mut stub = [0usize; 3];
++    stub[0] = a.b.len();
++    a.ret(0);
++    stub[1] = a.b.len();
++    a.ret(1);
++    stub[2] = a.b.len();
++    a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++    a.call(jit_next as extern "C" fn(*mut device::Device) -> usize as usize);
++    a.bytes(&[0x48, 0x85, 0xC0]); // test rax, rax
++    a.bytes(&[0x0F, 0x84]); // jz stub[1]
++    let rel = stub[1] as i64 - (a.b.len() as i64 + 4);
++    a.i32(rel as i32);
++    a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++    a.byte(0x5B); // pop rbx
++    a.bytes(&[0xFF, 0xE0]); // jmp rax
++    for (at, kind) in exits {
++        let rel = stub[kind as usize] as i64 - (at as i64 + 4);
 +        a.b[at..at + 4].copy_from_slice(&(rel as i32).to_le_bytes());
 +    }
 +    // into code memory
@@ -5814,7 +5979,10 @@ index 0000000..2a02c1f
 +        }
 +    }
 +    if c.used + a.b.len() > CODE_BYTES {
-+        c.clear();
++        // full: emptied by cpu::run_recompiled's loop, out of any block's code (this may be
++        // called from one, through jit_next)
++        FLUSH.store(true, Ordering::Relaxed);
++        return None;
 +    }
 +    let dst = unsafe { c.region.add(c.used) };
 +    unsafe { std::ptr::copy_nonoverlapping(a.b.as_ptr(), dst, a.b.len()) };
@@ -5830,9 +5998,176 @@ index 0000000..2a02c1f
 +    Some(Block { pc: base, phys: phys as u32, fills: c.gens[line_index], words: line.words, code: dst as usize, entry })
 +}
 +
++#[derive(Clone, Copy, PartialEq)]
++pub(super) enum Slot {
++    Native(Native),
++    Branch(Br),
++    Ds(Native),
++    Handler,
++}
++
++#[derive(Clone, Copy, PartialEq)]
++pub(super) enum Br {
++    // (cond, likely)
++    Eq(bool),
++    Ne(bool),
++    Lez(bool),
++    Gtz(bool),
++    Ltz(bool),
++    Gez(bool),
++    J(u64),
++    Jal(u64),
++    Jr,
++    Jalr,
++}
++
++// A branch compiled here (not those an idle-loop check reads memory for: a relative branch to
++// itself, a jump to itself, j with Idle Thread's check on; nor the linking REGIMM ones)
++pub(super) fn branch_of(op: u32, pc: u64) -> Option<Br> {
++    let imm = op as u16 as i16;
++    let rel = || imm != -1;
++    let likely = matches!(op >> 26, 20..=23) || (op >> 26 == 1 && matches!((op >> 16) & 31, 2 | 3));
++    let jtarget = (pc + 4) & 0xFFFFFFFFF0000000 | ((op & 0x3FFFFFF) << 2) as u64;
++    Some(match op >> 26 {
++        4 | 20 if rel() => Br::Eq(likely),
++        5 | 21 if rel() => Br::Ne(likely),
++        6 | 22 if rel() => Br::Lez(likely),
++        7 | 23 if rel() => Br::Gtz(likely),
++        1 if rel() => match (op >> 16) & 31 {
++            0 | 2 => Br::Ltz(likely),
++            1 | 3 => Br::Gez(likely),
++            _ => return None,
++        },
++        2 if jtarget != pc
++            && !device::cpu_instructions::IDLE_YIELD_SKIP.load(std::sync::atomic::Ordering::Relaxed) =>
++        {
++            Br::J(jtarget)
++        }
++        3 if jtarget != pc => Br::Jal(jtarget),
++        0 if op & 0x3F == 8 => Br::Jr,
++        0 if op & 0x3F == 9 => Br::Jalr,
++        _ => return None,
++    })
++}
++
++// A branch at line instruction k and its delay slot, as the interpreter runs the two (the
++// condition before the delay slot, Take and NotTaken through DelaySlotTaken and DelaySlotNotTaken
++// back to Step, a likely branch not taken skipping the delay slot and its cycle), its two cycles
++// counted by the run's precheck; then on to the next block
++#[allow(clippy::too_many_arguments)]
++pub(super) fn emit_branch(a: &mut Asm, o: &Offsets, br: Br, op: u32, ds: Native, ds_op: u32, pc: u64, phys: u64, k: usize) {
++    let g = |r: u32| o.gpr + 8 * r as i32;
++    let (rs, rt, rd) = ((op >> 21) & 31, (op >> 16) & 31, (op >> 11) & 31);
++    let target = pc.wrapping_add(((op as u16 as i16 as i64) << 2) as u64) + 4;
++    // r8b: taken (r9: the target, for jr and jalr); registers emit_memory leaves alone, for a load
++    // or a store in the delay slot
++    let cond = |a: &mut Asm, set: u8| a.bytes(&[0x41, 0x0F, set, 0xC0]); // setcc r8b
++    let cmp0 = |a: &mut Asm, r: u32| {
++        a.bytes(&[0x48, 0x83, 0xBB]); // cmp qword [rbx + disp], 0
++        a.i32(g(r));
++        a.byte(0);
++    };
++    let mut likely = false;
++    let conditional = match br {
++        Br::Eq(l) | Br::Ne(l) => {
++            likely = l;
++            a.load64(RCX, g(rs));
++            a.rm(true, &[0x3B], RCX, g(rt));
++            cond(a, if matches!(br, Br::Eq(_)) { 0x94 } else { 0x95 });
++            true
++        }
++        Br::Lez(l) | Br::Gtz(l) | Br::Ltz(l) | Br::Gez(l) => {
++            likely = l;
++            cmp0(a, rs);
++            cond(a, match br {
++                Br::Lez(_) => 0x9E,
++                Br::Gtz(_) => 0x9F,
++                Br::Ltz(_) => 0x9C,
++                _ => 0x9D,
++            });
++            true
++        }
++        Br::J(_) => false,
++        Br::Jal(_) => {
++            a.store_value(g(31), pc + 8);
++            false
++        }
++        Br::Jr | Br::Jalr => {
++            a.bytes(&[0x4C, 0x8B, 0x8B]); // mov r9, [rbx + rs]
++            a.i32(g(rs));
++            a.bytes(&[0x41, 0xF6, 0xC1, 0x03]); // test r9b, 3
++            let at = a.jcc(CC_NE); // (an address error after the delay slot: the handler's)
++            a.misses.push((vec![at], k, 1 + ds.cycles()));
++            if br == Br::Jalr && rd != 0 {
++                a.store_value(g(rd), pc + 8);
++            }
++            false
++        }
++    };
++    let mut discard = None;
++    if conditional && likely {
++        a.bytes(&[0x45, 0x84, 0xC0]); // test r8b, r8b
++        discard = Some(a.jcc(CC_E));
++    }
++    // the delay slot (register 0 clear: the loop clears it before each instruction)
++    a.store_imm64(o.gpr, 0);
++    if ds.memory() {
++        // (a miss: the branch and its delay slot again by the handlers, nothing of them done
++        // yet but jal's and jalr's link, which they write again the same)
++        emit_memory(a, o, ds, ds_op, k, 1 + ds.cycles());
++    } else {
++        emit_native(a, o, ds, ds_op);
++    }
++    a.store_value(o.pc_phys, phys + 4);
++    let mut not_taken = None;
++    if conditional && !likely {
++        a.bytes(&[0x45, 0x84, 0xC0]); // test r8b, r8b
++        not_taken = Some(a.jcc(CC_E));
++    }
++    // taken: branch_state.pc and the PC the target
++    match br {
++        Br::Jr | Br::Jalr => {
++            a.bytes(&[0x4C, 0x89, 0x8B]); // mov [rbx + bpc], r9
++            a.i32(o.bpc);
++            a.bytes(&[0x4C, 0x89, 0x8B]); // mov [rbx + pc], r9
++            a.i32(o.pc);
++        }
++        Br::J(t) | Br::Jal(t) => {
++            a.store_value(o.bpc, t);
++            a.store_value(o.pc, t);
++        }
++        _ => {
++            a.store_value(o.bpc, target);
++            a.store_value(o.pc, target);
++        }
++    }
++    a.dynamic = matches!(br, Br::Jr | Br::Jalr);
++    a.target = match br {
++        Br::Jr | Br::Jalr => None,
++        Br::J(t) | Br::Jal(t) => Some(t),
++        _ => Some(target),
++    };
++    a.link();
++    if let Some(at) = not_taken {
++        a.patch(at);
++        a.store_value(o.pc, pc + 8);
++        a.target = Some(pc + 8);
++        a.link();
++    }
++    if let Some(at) = discard {
++        // Discard: the delay slot skipped, and its cycles
++        a.patch(at);
++        a.sub_mem(o.count, ds.cycles() as i32);
++        a.store_value(o.pc, pc + 8);
++        a.store_value(o.pc_phys, phys);
++        a.target = Some(pc + 8);
++        a.link();
++    }
++}
++
 +// No event inside the next cycles (COUNT + cycles <= next_event_count) and COUNT on by them, else
 +// out (returning check) with nothing of them run
-+fn precheck(a: &mut Asm, o: &Offsets, cycles: u64, check: bool) {
++pub(super) fn precheck(a: &mut Asm, o: &Offsets, cycles: u64, check: bool) {
 +    a.load64(RAX, o.count);
 +    a.alu_imm(true, 0, RAX, cycles as i32);
 +    a.rm(true, &[0x3B], RAX, o.next_event);
@@ -5843,15 +6178,23 @@ index 0000000..2a02c1f
 +// A load or a store: memory.rs's read_hit / write_hit (a KSEG0 address whose data-cache line is
 +// valid and holds it), else to the miss path. back: the run's cycles from this instruction on.
 +// true: it wrote register 0.
-+fn emit_memory(a: &mut Asm, o: &Offsets, which: Native, op: u32, k: usize, back: u64) -> bool {
++pub(super) fn emit_memory(a: &mut Asm, o: &Offsets, which: Native, op: u32, k: usize, back: u64) -> bool {
 +    let g = |r: u32| o.gpr + 8 * r as i32;
 +    let (rs, rt) = ((op >> 21) & 31, (op >> 16) & 31);
 +    let simm = op as u16 as i16 as i32;
 +    let mut miss = Vec::new();
++    let fpu = matches!(which, Native::Lwc1 | Native::Ldc1 | Native::Swc1 | Native::Sdc1);
++    if fpu {
++        // Status.CU1 (cop1.rs's cu1_enabled; the handler raises the unusable exception)
++        a.bytes(&[0xF7, 0x83]); // test dword [rbx + status], imm32
++        a.i32(o.status);
++        a.i32(device::cop0::COP0_STATUS_CU1 as i32);
++        miss.push(a.jcc(CC_E));
++    }
 +    // rax: the address (64-bit wrapping add of se16(imm))
 +    a.load64(RAX, g(rs));
 +    a.alu_imm(true, 0, RAX, simm);
-+    if matches!(which, Native::Ld | Native::Sd) {
++    if matches!(which, Native::Ld | Native::Sd | Native::Ldc1 | Native::Sdc1) {
 +        a.bytes(&[0xA8, 0x07]); // test al, 7 (read_hit_dword: 8-byte aligned only)
 +        miss.push(a.jcc(CC_NE));
 +    }
@@ -5952,9 +6295,67 @@ index 0000000..2a02c1f
 +            a.shift(true, 5, RSI, Some(32));
 +            a.rmx(false, &[0x89], RSI, RDI, o.dwords); // the high word
 +        }
++        Native::Lwc1 | Native::Swc1 | Native::Ldc1 | Native::Sdc1 => {
++            // the register: with Status.FR set, ft; else ft & !1 (a word: its half (ft & 1))
++            let f = |r: u32| o.fgr + 8 * r as i32;
++            a.bytes(&[0xF7, 0x83]); // test dword [rbx + status], FR
++            a.i32(o.status);
++            a.i32(device::cop0::COP0_STATUS_FR as i32);
++            let half = a.jcc(CC_E);
++            for fr in [true, false] {
++                let reg = if fr { rt } else { rt & !1 };
++                let shift = if fr || which == Native::Ldc1 || which == Native::Sdc1 { 0 } else { (rt & 1) * 32 };
++                match which {
++                    Native::Lwc1 => {
++                        // set_fpr_word: the 32 bits at shift
++                        a.rmx(false, &[0x8B], RSI, RDI, o.dwords); // esi: the word
++                        a.load64(RCX, f(reg));
++                        if shift == 0 {
++                            a.mov_imm64(RAX, 0xFFFF_FFFF_0000_0000);
++                        } else {
++                            a.shift(true, 4, RSI, Some(32));
++                            a.mov_imm64(RAX, 0x0000_0000_FFFF_FFFF);
++                        }
++                        a.rr(true, 0x21, RCX, RAX); // and rcx, rax
++                        a.rr(true, 0x09, RCX, RSI); // or rcx, rsi
++                        a.store64(RCX, f(reg));
++                    }
++                    Native::Swc1 => {
++                        a.load64(RSI, f(reg));
++                        if shift != 0 {
++                            a.shift(true, 5, RSI, Some(32));
++                        }
++                        a.rmx(false, &[0x89], RSI, RDI, o.dwords);
++                    }
++                    Native::Ldc1 => {
++                        a.rmx(false, &[0x8B], RSI, RDI, o.dwords);
++                        a.shift(true, 4, RSI, Some(32));
++                        a.rmx(false, &[0x8B], RCX, RDI, o.dwords + 4);
++                        a.rr(true, 0x09, RSI, RCX);
++                        a.store64(RSI, f(reg));
++                    }
++                    _ => {
++                        a.load64(RSI, f(reg));
++                        a.rmx(false, &[0x89], RSI, RDI, o.dwords + 4);
++                        a.shift(true, 5, RSI, Some(32));
++                        a.rmx(false, &[0x89], RSI, RDI, o.dwords);
++                    }
++                }
++                if fr {
++                    a.byte(0xE9); // jmp done
++                    let at = a.b.len();
++                    a.i32(0);
++                    a.patch(half);
++                    // (the FR = 0 copy follows; done is patched after it)
++                    a.misses_done.push(at);
++                }
++            }
++            let done = a.misses_done.pop().unwrap();
++            a.patch(done);
++        }
 +        _ => unreachable!(),
 +    }
-+    if matches!(which, Native::Sb | Native::Sh | Native::Sw | Native::Sd) {
++    if matches!(which, Native::Sb | Native::Sh | Native::Sw | Native::Sd | Native::Swc1 | Native::Sdc1) {
 +        a.rmx(false, &[0xC6], 0, RDX, o.ddirty); // mov byte [rbx + rdx + dirty], 1
 +        a.byte(1);
 +    }
@@ -5963,7 +6364,7 @@ index 0000000..2a02c1f
 +}
 +
 +// One native instruction: the handler's arithmetic. true: it wrote register 0.
-+fn emit_native(a: &mut Asm, o: &Offsets, which: Native, op: u32) -> bool {
++pub(super) fn emit_native(a: &mut Asm, o: &Offsets, which: Native, op: u32) -> bool {
 +    let g = |r: u32| o.gpr + 8 * r as i32;
 +    let (rs, rt, rd, sa) = ((op >> 21) & 31, (op >> 16) & 31, (op >> 11) & 31, ((op >> 6) & 31) as u8);
 +    let imm = op as u16;
@@ -6092,6 +6493,715 @@ index 0000000..2a02c1f
 +    };
 +    a.store64(RAX, g(target));
 +    target == 0
++}
+diff --git a/src/device/cpu_jit_fast.rs b/src/device/cpu_jit_fast.rs
+new file mode 100644
+index 0000000..4fac5c1
+--- /dev/null
++++ b/src/device/cpu_jit_fast.rs
+@@ -0,0 +1,703 @@
++// PSGopher: the VR4300's fast recompiler (PSGOPHER_CPU_JIT=fast; off by default, not Gopher64's
++// timing). cpu_jit.rs's recompiler gives the interpreter's results cycle for cycle, and so has to
++// look at the instruction cache at every line, as Gopher64's interpreter does. This one does what
++// Salsa64 (ricowp81/Salsa64, GPL-2.0-or-later; its design, none of its code) does: the instruction
++// cache is not emulated. Instructions are read from RDRAM itself, and its fills cost nothing, so
++// a block runs on across lines, up to a branch and its delay slot (or 64 instructions), and goes
++// straight on to the next block. The data cache is still Gopher64's.
++//
++// The same mode runs without blocks too (PSGOPHER_CPU_JIT=fastinterp): Gopher64's handlers, the
++// instruction from RDRAM; the lockstep harness checks the blocks against it state for state
++// (trace + diff-traces), as cpu_jit.rs is checked against the interpreter.
++//
++// A block is the code of the words it was compiled from: every RDRAM write (ui::video's
++// check_rdram_write and check_rdram_worker, which the CPU's writes, the DMAs and the RSP's worker
++// call) counts for its 4 KB pages, and a block whose pages were written since is compared with
++// RDRAM again before it runs (compiled again if a word changed). The RDP's writes from the GPU are
++// not counted: code is not drawn.
++use super::cpu_jit::{
++    Asm, CC_A, CC_E, CC_NE, CODE_BYTES, Code, Native, Offsets, RAX, RDI, RDX, RSI, branch_of,
++    code_region, emit_branch, emit_memory, emit_native, native_of, offsets, precheck,
++};
++use crate::device;
++use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
++
++pub static FAST: AtomicBool = AtomicBool::new(false); // run_fast instead of cpu::run's loop
++static BLOCKS: AtomicBool = AtomicBool::new(false); // with the blocks (else fastinterp)
++
++pub fn init() {
++    let mode = std::env::var("PSGOPHER_CPU_JIT").unwrap_or_default();
++    FAST.store(mode == "fast" || mode == "fastinterp", Ordering::Relaxed);
++    BLOCKS.store(mode == "fast", Ordering::Relaxed);
++    if FAST.load(Ordering::Relaxed) {
++        crate::ui::video::RDRAM_WRITTEN.store(rdram_written as fn(u32, u32) as usize, Ordering::Relaxed);
++    }
++    let c = cache();
++    c.used = 0;
++    c.blocks.iter_mut().for_each(|b| *b = None);
++    c.words.clear();
++}
++
++// ---------------------------------------------------------------------------- RDRAM's pages
++
++const PAGES: usize = (8 << 20) >> 12;
++static PAGE: [AtomicU32; PAGES] = [const { AtomicU32::new(0) }; PAGES];
++
++fn rdram_written(address: u32, length: u32) {
++    WRITES.fetch_add(1, Ordering::Relaxed);
++    let first = (address as usize & 0x7FFFFF) >> 12;
++    let last = ((address as usize + length.max(1) as usize - 1) & 0x7FFFFF) >> 12;
++    let mut p = first;
++    loop {
++        PAGE[p].fetch_add(1, Ordering::Relaxed);
++        if p == last {
++            break;
++        }
++        p = (p + 1) % PAGES;
++    }
++}
++
++// ---------------------------------------------------------------------------- the blocks
++
++#[derive(Clone)]
++struct Block {
++    pc: u64,
++    len: u16,         // words
++    pages: [u16; 2],  // the first and the last word's page
++    gens: [u32; 2],   // their counts when the words were last found the same
++    words: u32,       // where its words are in Cache::words
++    code: usize,
++    exp: usize,       // the two counts as its code compares them (beside the code)
++}
++
++struct Cache {
++    region: *mut u8,
++    used: usize,
++    blocks: Vec<Option<Block>>,
++    words: Vec<u32>,
++}
++
++struct CacheCell(std::cell::UnsafeCell<Option<Cache>>);
++unsafe impl Sync for CacheCell {}
++static CACHE: CacheCell = CacheCell(std::cell::UnsafeCell::new(None));
++
++const SLOTS_BITS: u32 = 17;
++const SLOTS: usize = 1 << SLOTS_BITS;
++const MAX: usize = 64; // words in a block
++
++#[allow(clippy::mut_from_ref)]
++#[inline(always)]
++fn cache() -> &'static mut Cache {
++    let c = unsafe { &mut *CACHE.0.get() };
++    if let Some(c) = c {
++        return c;
++    }
++    c.get_or_insert_with(|| Cache { region: std::ptr::null_mut(), used: 0, blocks: vec![None; SLOTS], words: Vec::new() })
++}
++
++#[inline(always)]
++fn slot(pc: u64) -> usize {
++    ((pc as u32 >> 2).wrapping_mul(0x9E37_79B1) >> (32 - SLOTS_BITS)) as usize
++}
++
++// the word at a physical address in RDRAM, as the CPU's fetch reads it (its byte order)
++#[inline(always)]
++fn rdram_word(device: &device::Device, phys: u64) -> Option<u32> {
++    let at = phys as usize;
++    let b = device.rdram.mem.get(at..at + 4)?;
++    Some(u32::from_ne_bytes(b.try_into().unwrap()))
++}
++
++// ---------------------------------------------------------------------------- the loop
++
++/// cpu::run in this mode
++pub fn run_fast(device: &mut device::Device) {
++    let blocks = BLOCKS.load(Ordering::Relaxed);
++    device.cpu.running = true;
++    // an event falls inside the next block's first run: the instructions to it interpreted (no
++    // block entered or compiled at each), until it is taken
++    let mut near = false;
++    // the PC is where a block starts (the loop's first, or after a jump or a delay slot): a block
++    // is compiled for it; elsewhere (after an event, inside a block) only one that is there runs
++    let mut start = true;
++    while device.cpu.running {
++        device.cpu.gpr[0] = 0; // gpr 0 is read only
++        if FLUSH.swap(false, Ordering::Relaxed) {
++            let c = cache();
++            c.used = 0;
++            c.blocks.iter_mut().for_each(|b| *b = None);
++            c.words.clear();
++        }
++        if blocks
++            && !near
++            && matches!(device.cpu.branch_state.state, device::cpu::State::Step)
++            && let Some(at) = entry(device, start)
++        {
++            let code: Code = unsafe { std::mem::transmute(at) };
++            let check = unsafe { code(device) } != 0;
++            if check {
++                if device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > device.cpu.next_event_count {
++                    device::events::trigger_event(device)
++                }
++                start = false;
++                continue;
++            }
++            // (an event falls inside the block's first run: interpreted to it)
++            near = true;
++            device.cpu.gpr[0] = 0;
++        }
++        let (pc, ds) = (device.cpu.pc, !matches!(device.cpu.branch_state.state, device::cpu::State::Step));
++        if !step(device) {
++            start = true; // (the exception's vector)
++            continue; // TLB exception
++        }
++        start = ds || device.cpu.pc != pc + 4;
++        device::cop0::add_cycles(device, 1);
++        if device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > device.cpu.next_event_count {
++            device::events::trigger_event(device);
++            near = false;
++        }
++    }
++}
++
++// One instruction from memory (not the instruction cache), and the PC on: the loop's step but for
++// the fetch. false: a TLB exception instead.
++fn step(device: &mut device::Device) -> bool {
++    let (phys, _cached, err) =
++        device::memory::translate_address(device, device.cpu.pc, device::memory::AccessType::Read);
++    if err {
++        return false;
++    }
++    device.cpu.pc_phys = phys;
++    let opcode = match rdram_word(device, phys) {
++        Some(w) => w,
++        None => device.memory.memory_map_read[(phys >> 16) as usize](device, phys, device::memory::AccessSize::Word),
++    };
++    device::cpu::decode_opcode(device, opcode)(device, opcode);
++    if matches!(device.cpu.branch_state.state, device::cpu::State::Step) {
++        device.cpu.pc += 4
++    } else {
++        device::cpu::next_pc_pub(device)
++    }
++    true
++}
++
++// the block for the PC (a KSEG0 address in RDRAM), its words checked when its pages were written
++#[inline(always)]
++fn entry_of(device: &mut device::Device) -> Option<usize> {
++    entry(device, true)
++}
++
++// (compile: false, only a block that is there: the loop's, at a PC that is not a block's start)
++#[inline(always)]
++fn entry(device: &mut device::Device, compile_it: bool) -> Option<usize> {
++    let pc = device.cpu.pc;
++    if pc & 0xE0000000 != 0x80000000 || pc & 3 != 0 {
++        return None;
++    }
++    let phys = pc & 0x1FFFFFFF;
++    let c = cache();
++    let s = slot(pc);
++    if let Some(b) = &c.blocks[s]
++        && b.pc == pc
++    {
++        if PAGE[b.pages[0] as usize].load(Ordering::Relaxed) == b.gens[0]
++            && PAGE[b.pages[1] as usize].load(Ordering::Relaxed) == b.gens[1]
++        {
++            return Some(b.code);
++        }
++        return recheck(device, c, s, phys);
++    }
++    if !compile_it {
++        return None;
++    }
++    compile(device, c, pc, phys, s)
++}
++
++#[inline(never)]
++fn recheck(device: &device::Device, c: &mut Cache, s: usize, phys: u64) -> Option<usize> {
++    let b = c.blocks[s].as_mut().unwrap();
++    let gens = [PAGE[b.pages[0] as usize].load(Ordering::Relaxed), PAGE[b.pages[1] as usize].load(Ordering::Relaxed)];
++    let same = (0..b.len as usize).all(|k| rdram_word(device, phys + 4 * k as u64) == Some(c.words[b.words as usize + k]));
++    if same {
++        b.gens = gens;
++        unsafe { std::ptr::copy_nonoverlapping(gens.as_ptr(), b.exp as *mut u32, 2) };
++        return Some(b.code);
++    }
++    let pc = b.pc;
++    compile(device, c, pc, phys, s)
++}
++
++// The code's calls into Rust.
++//
++// A word through its handler, as the loop runs it (the PC is the word's): register 0 cleared, the
++// physical PC, the handler, then the PC on and one cycle on Step (0: go on; 1: out, as the loop
++// would act: the handler moved the PC, an event is due, the CPU stopped or RDRAM was written,
++// which may be this block's words), or next_pc and its cycle on a branch state (1; the loop runs
++// the delay slot).
++extern "C" fn fast_handler(device: *mut device::Device, opcode: u32, phys: u32) -> u32 {
++    let device = unsafe { &mut *device };
++    let pc = device.cpu.pc;
++    let writes = WRITES.load(Ordering::Relaxed);
++    device.cpu.gpr[0] = 0;
++    device.cpu.pc_phys = phys as u64;
++    device::cpu::decode_opcode(device, opcode)(device, opcode);
++    if matches!(device.cpu.branch_state.state, device::cpu::State::Step) {
++        device.cpu.pc += 4;
++        device::cop0::add_cycles(device, 1);
++        (device.cpu.pc != pc + 4
++            || device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > device.cpu.next_event_count
++            || !device.cpu.running
++            || WRITES.load(Ordering::Relaxed) != writes) as u32
++    } else {
++        device::cpu::next_pc_pub(device);
++        device::cop0::add_cycles(device, 1);
++        // the delay slot, as the loop would run it next (it is not this block's code: the
++        // block ends at the branch)
++        if matches!(
++            device.cpu.branch_state.state,
++            device::cpu::State::DelaySlotTaken | device::cpu::State::DelaySlotNotTaken
++        ) && device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] <= device.cpu.next_event_count
++            && device.cpu.running
++        {
++            device.cpu.gpr[0] = 0;
++            if step(device) {
++                device::cop0::add_cycles(device, 1);
++            }
++        }
++        1
++    }
++}
++// (RDRAM's writes in all, for fast_handler: one counter beside the pages')
++static WRITES: AtomicU32 = AtomicU32::new(0);
++// the code memory is full: run_fast empties it
++static FLUSH: AtomicBool = AtomicBool::new(false);
++
++// A load or a store that missed the data cache's fast path (or a jr to a misaligned address): the
++// cycles its run added from it on taken back, the PC its own, then fast_handler's work. Always out.
++extern "C" fn fast_miss(device: *mut device::Device, opcode: u32, phys: u32, back: u32, pc: u64) -> u32 {
++    let d = unsafe { &mut *device };
++    d.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] -= back as u64;
++    d.cpu.pc = pc;
++    fast_handler(device, opcode, phys);
++    1
++}
++
++// A chained exit's first time: the next block's entry (fast_next's), kept in the exit's slot
++extern "C" fn fast_resolve(device: *mut device::Device, slot: *mut usize) -> usize {
++    let e = fast_next(device);
++    if e != 0 {
++        unsafe { *slot = e };
++    }
++    e
++}
++
++// A jr's or jalr's exit whose target was not the last one's: the entry for it, kept with the PC
++extern "C" fn fast_resolve_ic(device: *mut device::Device, pair: *mut u64) -> usize {
++    let pc = unsafe { (*device).cpu.pc };
++    let e = fast_next(device);
++    if e != 0 {
++        unsafe {
++            *pair = pc;
++            *pair.add(1) = e as u64;
++        }
++    }
++    e
++}
++
++// A block whose pages were written since: the block for the PC again (its words compared, or
++// compiled again)
++extern "C" fn fast_reenter(device: *mut device::Device) -> usize {
++    entry_of(unsafe { &mut *device }).unwrap_or(0)
++}
++
++// Between two blocks: out (0) when the loop has something to do, else the next block's entry
++extern "C" fn fast_next(device: *mut device::Device) -> usize {
++    let device = unsafe { &mut *device };
++    if device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > device.cpu.next_event_count
++        || !device.cpu.running
++        || !matches!(device.cpu.branch_state.state, device::cpu::State::Step)
++    {
++        return 0;
++    }
++    device.cpu.gpr[0] = 0;
++    entry_of(device).unwrap_or(0)
++}
++
++// ---------------------------------------------------------------------------- compiling
++
++#[derive(Clone, Copy)]
++enum Op {
++    Native(Native),
++    Branch(super::cpu_jit::Br, Native),
++    Handler,
++}
++
++fn compile(device: &device::Device, c: &mut Cache, pc: u64, phys: u64, s: usize) -> Option<usize> {
++    let o: Offsets = offsets();
++    // the words: up to a branch and its delay slot (a native one; else the branch by its
++    // handler, the loop running the delay slot), 64, or RDRAM's end
++    let mut words = Vec::with_capacity(MAX);
++    let mut ops = Vec::with_capacity(MAX);
++    while words.len() < MAX {
++        let k = words.len();
++        let Some(w) = rdram_word(device, phys + 4 * k as u64) else { break };
++        let wpc = pc + 4 * k as u64;
++        if let Some(br) = branch_of(w, wpc) {
++            if let Some(ds) = rdram_word(device, phys + 4 * (k as u64 + 1))
++                && let Some(n) = native_of(ds)
++                && words.len() + 2 <= MAX
++            {
++                words.push(w);
++                words.push(ds);
++                ops.push(Op::Branch(br, n));
++                break;
++            }
++            words.push(w);
++            ops.push(Op::Handler);
++            break;
++        }
++        words.push(w);
++        if let Some(n) = native_of(w) {
++            ops.push(Op::Native(n));
++        } else {
++            ops.push(Op::Handler);
++            // (a jump or an ERET by its handler ends the block: the loop goes on from it)
++            if is_transfer(w) {
++                break;
++            }
++        }
++    }
++    if words.is_empty() {
++        return None;
++    }
++    let pc_of = |k: usize| pc + 4 * k as u64;
++    let phys_of = |k: usize| phys + 4 * k as u64;
++    // the index in words of each op, and each op's run (natives, a branch closing one) cycles
++    // from it to the run's end
++    let mut at = Vec::with_capacity(ops.len());
++    let mut k = 0;
++    for op in &ops {
++        at.push(k);
++        k += if matches!(op, Op::Branch(..)) { 2 } else { 1 };
++    }
++    let mut rest = vec![0u64; ops.len() + 1];
++    for i in (0..ops.len()).rev() {
++        rest[i] = match ops[i] {
++            Op::Native(n) => {
++                n.cycles() + if i + 1 < ops.len() && !matches!(ops[i + 1], Op::Handler) { rest[i + 1] } else { 0 }
++            }
++            Op::Branch(_, ds) => 1 + ds.cycles(),
++            Op::Handler => 0,
++        };
++    }
++
++    let mut a = Asm { b: Vec::with_capacity(2048), exits: Vec::new(), misses: Vec::new(), misses_done: Vec::new(), target: None, link_pcs: Vec::new(), dynamic: false, link_dyn: Vec::new() };
++    a.byte(0x53); // push rbx
++    a.bytes(&[0x48, 0x89, 0xFB]); // mov rbx, rdi
++    // the pages' counts against the block's (exp, beside the code): written since, fast_reenter
++    // (the words compared again, compiled again if changed)
++    let last = phys_of(words.len() - 1);
++    let pages = [((phys >> 12) as usize % PAGES) as u16, ((last >> 12) as usize % PAGES) as u16];
++    let mut exp_refs = Vec::new(); // (the rel32 to patch to exp + 4 * i)
++    let mut reenter = Vec::new();
++    for (i, p) in pages.iter().enumerate() {
++        a.mov_imm64(RAX, &PAGE[*p as usize] as *const AtomicU32 as u64);
++        a.bytes(&[0x8B, 0x00]); // mov eax, [rax]
++        a.bytes(&[0x3B, 0x05]); // cmp eax, [rip + disp32]
++        exp_refs.push((a.b.len(), i));
++        a.i32(0);
++        reenter.push(a.jcc(CC_NE));
++    }
++    let mut r0_written = false;
++    let mut misses: Vec<(Vec<usize>, usize, u64)> = Vec::new(); // (jumps, op index, back)
++    for i in 0..ops.len() {
++        let k = at[i];
++        match ops[i] {
++            Op::Native(_) | Op::Branch(..) => {
++                if i == 0 || matches!(ops[i - 1], Op::Handler) {
++                    // no event inside the run, else out (with nothing of it run): the first run
++                    // returns 0 (the loop interprets its first instruction), a later one goes on
++                    precheck(&mut a, &o, rest[i], i > 0);
++                }
++                if r0_written {
++                    a.store_imm64(o.gpr, 0);
++                }
++                match ops[i] {
++                    Op::Native(n) => {
++                        r0_written = if n.memory() {
++                            let r = emit_memory(&mut a, &o, n, words[k], k, rest[i]);
++                            for (jumps, _, back) in a.misses.drain(..) {
++                                misses.push((jumps, i, back));
++                            }
++                            r
++                        } else {
++                            emit_native(&mut a, &o, n, words[k])
++                        };
++                        let end = i + 1 == ops.len() || matches!(ops[i + 1], Op::Handler);
++                        if end {
++                            a.store_value(o.pc, pc_of(k + 1));
++                            a.store_value(o.pc_phys, phys_of(k));
++                            if i + 1 == ops.len() {
++                                a.target = Some(pc_of(k + 1));
++                                a.link();
++                            }
++                        }
++                    }
++                    Op::Branch(br, ds) => {
++                        emit_branch(&mut a, &o, br, words[k], ds, words[k + 1], pc_of(k), phys_of(k), k);
++                        for (jumps, _, back) in a.misses.drain(..) {
++                            misses.push((jumps, i, back));
++                        }
++                        r0_written = false;
++                    }
++                    Op::Handler => unreachable!(),
++                }
++            }
++            Op::Handler => {
++                // the PC is the word's (stored at the run before, or moved on by fast_handler)
++                a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++                a.mov_imm32(RSI, words[k]);
++                a.mov_imm32(RDX, phys_of(k) as u32);
++                a.call(fast_handler as extern "C" fn(*mut device::Device, u32, u32) -> u32 as usize);
++                r0_written = true;
++                if i + 1 == ops.len() {
++                    a.link();
++                } else {
++                    a.bytes(&[0x85, 0xC0]); // test eax, eax
++                    a.exit_if(CC_NE, true);
++                }
++            }
++        }
++    }
++    // the misses: fast_miss, then on
++    for (jumps, i, back) in misses {
++        for j in jumps {
++            a.patch(j);
++        }
++        let k = at[i];
++        a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++        a.mov_imm32(RSI, words[k]);
++        a.mov_imm32(RDX, phys_of(k) as u32);
++        a.mov_imm32(1, back as u32); // ecx
++        a.bytes(&[0x49, 0xB8]); // mov r8, imm64: the PC
++        a.bytes(&pc_of(k).to_le_bytes());
++        a.call(fast_miss as extern "C" fn(*mut device::Device, u32, u32, u32, u64) -> u32 as usize);
++        a.link();
++    }
++    // the exits (as cpu_jit.rs's: return 0, return 1, on to the next block)
++    let exits = std::mem::take(&mut a.exits);
++    let mut stub = [0usize; 3];
++    stub[0] = a.b.len();
++    a.ret(0);
++    stub[1] = a.b.len();
++    a.ret(1);
++    stub[2] = a.b.len();
++    a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++    a.call(fast_next as extern "C" fn(*mut device::Device) -> usize as usize);
++    a.bytes(&[0x48, 0x85, 0xC0]); // test rax, rax
++    a.bytes(&[0x0F, 0x84]);
++    let rel = stub[1] as i64 - (a.b.len() as i64 + 4);
++    a.i32(rel as i32);
++    a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++    a.byte(0x5B); // pop rbx
++    a.bytes(&[0xFF, 0xE0]); // jmp rax
++    for (j, kind) in exits {
++        let rel = stub[kind as usize] as i64 - (j as i64 + 4);
++        a.b[j..j + 4].copy_from_slice(&(rel as i32).to_le_bytes());
++    }
++    // the block's start, its pages written since: fast_reenter's entry, or out with nothing run
++    let reenter_at = a.b.len();
++    for j in reenter {
++        let rel = reenter_at as i64 - (j as i64 + 4);
++        a.b[j..j + 4].copy_from_slice(&(rel as i32).to_le_bytes());
++    }
++    a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++    a.call(fast_reenter as extern "C" fn(*mut device::Device) -> usize as usize);
++    a.bytes(&[0x48, 0x85, 0xC0]); // test rax, rax
++    a.bytes(&[0x0F, 0x84]); // jz stub[0]
++    let rel = stub[0] as i64 - (a.b.len() as i64 + 4);
++    a.i32(rel as i32);
++    a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++    a.byte(0x5B); // pop rbx
++    a.bytes(&[0xFF, 0xE0]); // jmp rax
++    // the exits to a fixed PC, chained: the loop's checks here (an event due, the CPU stopped:
++    // out), register 0 cleared, then through the exit's slot: fast_resolve's stub until it holds
++    // the next block's entry
++    let mut slots = Vec::new(); // (the rip-relative jmp to patch, the resolve stub's place)
++    for (j, _t) in std::mem::take(&mut a.link_pcs) {
++        let chain = a.b.len();
++        let rel = chain as i64 - (j as i64 + 4);
++        a.b[j..j + 4].copy_from_slice(&(rel as i32).to_le_bytes());
++        a.load64(RAX, o.count);
++        a.rm(true, &[0x3B], RAX, o.next_event);
++        let ja = a.jcc(CC_A);
++        a.bytes(&[0x80, 0xBB]); // cmp byte [rbx + running], 0
++        a.i32(o.running);
++        a.byte(0);
++        let je = a.jcc(CC_E);
++        for at in [ja, je] {
++            let rel = stub[1] as i64 - (at as i64 + 4);
++            a.b[at..at + 4].copy_from_slice(&(rel as i32).to_le_bytes());
++        }
++        a.store_imm64(o.gpr, 0);
++        a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++        a.byte(0x5B); // pop rbx
++        a.bytes(&[0xFF, 0x25]); // jmp [rip + disp32]: the slot
++        let jmp = a.b.len();
++        a.i32(0);
++        // the resolve stub, entered as a block
++        let resolve = a.b.len();
++        a.byte(0x53); // push rbx
++        a.bytes(&[0x48, 0x89, 0xFB]); // mov rbx, rdi
++        a.bytes(&[0x48, 0x8D, 0x35]); // lea rsi, [rip + disp32]: the slot
++        let lea = a.b.len();
++        a.i32(0);
++        a.call(fast_resolve as extern "C" fn(*mut device::Device, *mut usize) -> usize as usize);
++        a.bytes(&[0x48, 0x85, 0xC0]); // test rax, rax
++        a.bytes(&[0x0F, 0x84]);
++        let rel = stub[1] as i64 - (a.b.len() as i64 + 4);
++        a.i32(rel as i32);
++        a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++        a.byte(0x5B); // pop rbx
++        a.bytes(&[0xFF, 0xE0]); // jmp rax
++        slots.push((jmp, lea, resolve));
++    }
++    // the exits to a PC known when they run (jr, jalr: mostly a function's return): the last
++    // target and its entry kept (one each), checked against the PC, then as a chained exit
++    let mut ics = Vec::new(); // (the rip-relative references to patch to the pair)
++    for j in std::mem::take(&mut a.link_dyn) {
++        let here = a.b.len();
++        let rel = here as i64 - (j as i64 + 4);
++        a.b[j..j + 4].copy_from_slice(&(rel as i32).to_le_bytes());
++        let mut refs = Vec::new();
++        a.load64(RAX, o.pc);
++        a.bytes(&[0x48, 0x3B, 0x05]); // cmp rax, [rip + disp32]: the pair's PC
++        refs.push((a.b.len(), 0));
++        a.i32(0);
++        let slow = a.jcc(CC_NE);
++        a.load64(RAX, o.count);
++        a.rm(true, &[0x3B], RAX, o.next_event);
++        let ja = a.jcc(CC_A);
++        a.bytes(&[0x80, 0xBB]); // cmp byte [rbx + running], 0
++        a.i32(o.running);
++        a.byte(0);
++        let je = a.jcc(CC_E);
++        for at in [ja, je] {
++            let rel = stub[1] as i64 - (at as i64 + 4);
++            a.b[at..at + 4].copy_from_slice(&(rel as i32).to_le_bytes());
++        }
++        a.store_imm64(o.gpr, 0);
++        a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++        a.byte(0x5B); // pop rbx
++        a.bytes(&[0xFF, 0x25]); // jmp [rip + disp32]: the pair's entry
++        refs.push((a.b.len(), 8));
++        a.i32(0);
++        a.patch(slow);
++        a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++        a.bytes(&[0x48, 0x8D, 0x35]); // lea rsi, [rip + disp32]: the pair
++        refs.push((a.b.len(), 0));
++        a.i32(0);
++        a.call(fast_resolve_ic as extern "C" fn(*mut device::Device, *mut u64) -> usize as usize);
++        a.bytes(&[0x48, 0x85, 0xC0]); // test rax, rax
++        a.bytes(&[0x0F, 0x84]);
++        let rel = stub[1] as i64 - (a.b.len() as i64 + 4);
++        a.i32(rel as i32);
++        a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++        a.byte(0x5B); // pop rbx
++        a.bytes(&[0xFF, 0xE0]); // jmp rax
++        ics.push(refs);
++    }
++    // the data: the two counts, then the slots (8-byte aligned)
++    while a.b.len() % 8 != 0 {
++        a.byte(0xCC);
++    }
++    let exp_off = a.b.len();
++    for (j, i) in exp_refs {
++        let rel = (exp_off + 4 * i) as i64 - (j as i64 + 4);
++        a.b[j..j + 4].copy_from_slice(&(rel as i32).to_le_bytes());
++    }
++    let gens = [PAGE[pages[0] as usize].load(Ordering::Relaxed), PAGE[pages[1] as usize].load(Ordering::Relaxed)];
++    a.bytes(&gens[0].to_le_bytes());
++    a.bytes(&gens[1].to_le_bytes());
++    for refs in ics {
++        while a.b.len() % 8 != 0 {
++            a.byte(0xCC);
++        }
++        let pair = a.b.len();
++        for (j, off) in refs {
++            let rel = (pair + off) as i64 - (j as i64 + 4);
++            a.b[j..j + 4].copy_from_slice(&(rel as i32).to_le_bytes());
++        }
++        a.bytes(&1u64.to_le_bytes()); // (no PC: an odd one)
++        a.bytes(&0u64.to_le_bytes());
++    }
++    while a.b.len() % 8 != 0 {
++        a.byte(0xCC);
++    }
++    let mut slot_offs = Vec::new();
++    for (jmp, lea, resolve) in slots {
++        let at = a.b.len();
++        for j in [jmp, lea] {
++            let rel = at as i64 - (j as i64 + 4);
++            a.b[j..j + 4].copy_from_slice(&(rel as i32).to_le_bytes());
++        }
++        slot_offs.push((at, resolve));
++        a.bytes(&0u64.to_le_bytes()); // (the resolve stub's address, set below)
++    }
++    let _ = (CC_A, CC_E, RAX, RDI);
++
++    // into code memory
++    if c.region.is_null() {
++        c.region = code_region();
++        if c.region.is_null() {
++            BLOCKS.store(false, Ordering::Relaxed);
++            return None;
++        }
++    }
++    // (8-byte aligned in the region too, for the slots)
++    c.used = (c.used + 7) & !7;
++    if c.used + a.b.len() > CODE_BYTES || c.words.len() > (8 << 20) {
++        // full: emptied by the loop, out of any block's code (this may be called from one)
++        FLUSH.store(true, Ordering::Relaxed);
++        return None;
++    }
++    let dst = unsafe { c.region.add(c.used) };
++    for (at, resolve) in &slot_offs {
++        let v = dst as u64 + *resolve as u64;
++        a.b[*at..*at + 8].copy_from_slice(&v.to_le_bytes());
++    }
++    unsafe { std::ptr::copy_nonoverlapping(a.b.as_ptr(), dst, a.b.len()) };
++    if std::env::var_os("PSGOPHER_CPU_JIT_PERFMAP").is_some() {
++        use std::io::Write;
++        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("/tmp/perf-{}.map", std::process::id())) {
++            let _ = writeln!(f, "{:x} {:x} n64_{:x}_{}", dst as usize, a.b.len(), pc, words.len());
++        }
++    }
++    c.used = (c.used + a.b.len() + 15) & !15;
++    let block = Block {
++        pc,
++        len: words.len() as u16,
++        pages,
++        exp: dst as usize + exp_off,
++        gens,
++        words: c.words.len() as u32,
++        code: dst as usize,
++    };
++    c.words.extend_from_slice(&words);
++    c.blocks[s] = Some(block);
++    Some(dst as usize)
++}
++
++// what a handler may leave with the PC elsewhere: the jumps and branches (all, by their handler
++// when not compiled), ERET, SYSCALL, BREAK, the traps
++fn is_transfer(op: u32) -> bool {
++    match op >> 26 {
++        0 => matches!(op & 0x3F, 8 | 9 | 12 | 13 | 0x30..=0x36),
++        1 => true,
++        2..=7 | 20..=23 => true,
++        16 => op & 0x3F == 0x18 && (op >> 25) & 1 == 1, // ERET
++        17 => (op >> 21) & 31 == 8,                       // BC1
++        _ => false,
++    }
 +}
 diff --git a/src/device/dd.rs b/src/device/dd.rs
 new file mode 100644
@@ -14545,7 +15655,7 @@ index 0fe2469..11be6c6 100644
  }
  
 diff --git a/src/ui/video.rs b/src/ui/video.rs
-index 2d58833..c25b7f4 100644
+index 2d58833..575dc2f 100644
 --- a/src/ui/video.rs
 +++ b/src/ui/video.rs
 @@ -38,8 +38,18 @@ pub fn init(device: &mut device::Device, netplay: bool) {
@@ -14600,7 +15710,7 @@ index 2d58833..c25b7f4 100644
      let mut paused = true;
      let mut frame_advance = false;
      while paused && !frame_advance {
-@@ -291,6 +319,19 @@ pub fn process_rdp_list(now: u64) -> u64 {
+@@ -291,6 +319,34 @@ pub fn process_rdp_list(now: u64) -> u64 {
      unsafe { rdp_process_commands(now) }
  }
  
@@ -14610,8 +15720,23 @@ index 2d58833..c25b7f4 100644
 +}
 +
 +pub fn check_rdram_worker(address: u32, length: u32, write: bool) {
++    if write {
++        rdram_written(address, length);
++    }
 +    unsafe { rdp_check_rdram_worker(address, length, write) }
 +}
++/// PSGopher: called with every RDRAM range written (the CPU's, the DMAs', the RSP's worker's), when
++/// set: the fast recompiler's page counts (cpu_jit_fast.rs); 0: none
++pub static RDRAM_WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++#[inline(always)]
++fn rdram_written(address: u32, length: u32) {
++    let hook = RDRAM_WRITTEN.load(std::sync::atomic::Ordering::Relaxed);
++    if hook != 0 {
++        let hook: fn(u32, u32) = unsafe { std::mem::transmute(hook) };
++        hook(address, length)
++    }
++}
++
 +
 +pub fn submit_rdp_pending() {
 +    unsafe { rdp_submit_pending() }
@@ -14620,3 +15745,11 @@ index 2d58833..c25b7f4 100644
  pub fn translate_rdp_busy_until(old_count: u64, new_count: u64) {
      unsafe { rdp_translate_busy_until(old_count, new_count) }
  }
+@@ -302,6 +358,7 @@ pub fn check_rdram_read(address: u32, length: u32) {
+ 
+ // emulated write: wait if the RDP has queued reads or writes to this range
+ pub fn check_rdram_write(address: u32, length: u32) {
++    rdram_written(address, length);
+     unsafe { rdp_check_rdram(address, length, true) }
+ }
+ 

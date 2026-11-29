@@ -7,6 +7,7 @@ same commit as the change that adds or settles an item ([`workflow.md`](workflow
 
 | Problem | Evidence | Next step |
 | --- | --- | --- |
+| CPU Recompiler and Fast Recompiler (`cpu_recompiler = exact / fast`, off; `src/device/cpu_jit.rs`, `cpu_jit_fast.rs`): checked in the lockstep harness only (Recompiler against Gopher64's interpreter, Fast against its own interpreted mode); never run on a console: their code memory (`ps5_exec_allocate`, 32 MiB each), the chained jumps through the code's own slots, and their speed there are unproven. On the PC the Recompiler is ~9% slower than the interpreter; Fast costs ~17% less an instruction but runs a game as at a higher clock (more instructions a VI), so its gain shows at a clock lowered to the same game speed. Fast does not see the RDP's writes to RDRAM (code is not drawn) nor code written by the RSP's worker before its DMA's check | this change | the boot log's `cpu: recompiler` / `cpu: fast recompiler` line; `a VI: CPU` milliseconds against Original in the same scene; for Fast, the game's speed at a lower clock; no crash at a game's first frames |
 | Frame Generation (`frame_generation`, off; `PSGOPHER_FRAMEGEN_MODE`, `_QUALITY`; `ps5/framegen` from Crux2 v1.0.24, `psgopher_framegen` in `interface.cpp`): the module passes Crux2's 337 checks on lavapipe (`ps5/tests/framegen/run-framegen-tests.sh`); PSGopher's wiring (the copies of the last two new pictures, the barriers between Granite's work and the module's, the made picture handed to the presentation) has not run anywhere: no host test drives parallel-rdp's presentation. New pictures are told by a new VI origin, so a game that draws into one framebuffer is never made pictures for; the quick menu and the overlay call `render_frame` too. Its GPU cost at 4x and 8x on the console is not known | this change | the boot log's `video: frame generation works on WxH ...` and `... the game shows a new picture every 2 VI(s); 1 made between each two` lines in a 30 a second game; smoother movement, no flicker or black pictures; `video: frame generation made N pictures between the game's M` when the game closes; GPU Timing's `gpu:` lines for its cost |
 | The CPU side fills a VI: 17-20 ms of a 20 ms PAL VI (RSP 7-9 ms, VR4300 and the rest about 9 ms), so NTSC games (16.7 ms) fall short at any factor | boot logs 2026-11-26 (8x now at 100% in a PAL game with Per pixel: [`handover.md`](handover.md#the-8x-fix-2026-11-26-measured-on-the-console)) | the RSP interpreter first, each change through `run-lockstep.sh` ([`perf/interpreter-optimisation-plan.md`](perf/interpreter-optimisation-plan.md)) |
 | The front end's remaining defects | [`../frontend-audit/BUGS.md`](../frontend-audit/BUGS.md) (FE-001 to FE-004 and FE-031 fixed, see `CHANGELOG.md`) | in the order of [`../frontend-audit/ROADMAP.md`](../frontend-audit/ROADMAP.md), FE-005 next |
@@ -63,13 +64,10 @@ same commit as the change that adds or settles an item ([`workflow.md`](workflow
   [`compatibility.md`](compatibility.md)).
 - Release packaging: notices for every Rust crate and C library linked (OGBox's `rust-licences.py`
   approach), the ZIP and `SHA256SUMS`. Nothing is released; no release without the owner asking.
-- The VR4300's recompiler (`PSGOPHER_CPU_JIT=on`, `src/device/cpu_jit.rs`; not in BENCH): exact
-  against Gopher64's interpreter, COUNT included, but 7 to 11% slower on the PC (`NQ2E` probe 2, 600
-  VIs): a block is entered every 3.7 instructions (each branch, line end and handler that leaves a
-  branch state returns to the loop), and that cancels the native code's gain (62% of the
-  instructions). Next: superblocks across forward branches and blocks linked without the loop
-  (Salsa64's way), with the instruction cache's line check kept at each line crossing; then, as a
-  separate mode, Salsa64's timing without cache stalls.
+- The VR4300's recompilers: Recompiler is exact but ~9% slower than the interpreter on the PC (each
+  line's instruction-cache check, and its handlers' calls); Fast is ~17% cheaper an instruction but
+  inexact by design. Next for Fast: superblocks across forward branches (Salsa64's), native MULT/DIV
+  and FPU arithmetic, a return-address stack for jr; for both, a console measurement.
 - A host-side benchmark of the core (emulated cycles a second on the PC for a ROM) to compare builds
   without a console.
 

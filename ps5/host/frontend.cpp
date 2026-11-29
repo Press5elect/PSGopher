@@ -1960,6 +1960,9 @@ void Frontend::bench(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f
 		s.rows.push_back(field_row("rsp_parallel", "RSP",
 		                           "Selects how the emulated RSP runs. Original runs it in turn with the CPU, as Gopher64 does. Parallel runs its tasks on a second core, and Recompiler also recompiles them, which speeds up heavy games but changes the RSP's timing.",
 		                           { { "Original", 0 }, { "Parallel", 1 }, { "Recompiler", 2 } }, 0));
+		s.rows.push_back(field_row("cpu_recompiler", "CPU",
+		                           "Selects how the emulated CPU runs. Original interprets each instruction, as Gopher64 does; Recompiler runs native code with the same results. Fast Recompiler also leaves out the instruction cache's timing, like a higher clock.",
+		                           { { "Original", 0 }, { "Recompiler", 1 }, { "Fast Recompiler", 2 } }, 0));
 		s.rows.push_back(field_row("idle_thread", "Idle Thread",
 		                           "Selects how a game's idle thread is run when it only hands the CPU back in a loop. Run runs every turn of the loop, which costs more processing the faster the clock. Skip goes straight to the next event, as for an ordinary idle loop, which keeps fast clocks smooth.",
 		                           { { "Run", 0 }, { "Skip", 1 } }, 0));

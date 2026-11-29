@@ -50,6 +50,10 @@
   "label": "written",
   "choices": "written"
  },
+ "cpu_recompiler": {
+  "label": "written",
+  "choices": "written"
+ },
  "idle_thread": {
   "label": "written",
   "choices": "written"

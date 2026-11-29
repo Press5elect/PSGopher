@@ -133,7 +133,7 @@ void TitleSettings::load()
 		else if (!strcmp(key, "rsp_parallel"))
 			rspParallel = !strcmp(value, "recompiler") ? 2 : !strcmp(value, "parallel") ? 1 : 0;
 		else if (!strcmp(key, "cpu_recompiler"))
-			cpuRecompiler = !strcmp(value, "on") ? 1 : 0;
+			cpuRecompiler = !strcmp(value, "fast") ? 2 : (!strcmp(value, "exact") || !strcmp(value, "on")) ? 1 : 0;
 		else if (!strcmp(key, "idle_thread"))
 			idleThread = !strcmp(value, "skip") ? 1 : 0;
 		else if (!strcmp(key, "cpu_timing"))
@@ -322,12 +322,12 @@ bool TitleSettings::save() const
 		         "# or parallel (each RSP task on a second core while the VR4300 goes on; its timing is not Gopher64's) or\n"
 		         "# recompiler (parallel, each task in ParaLLEl-RSP's recompiled code)\n"
 		         "rsp_parallel = %s\n"
-		         "# cpu_recompiler: off (Gopher64's VR4300 interpreter) or on (PSGopher's recompiler: the same results, cycle for\n"
-		         "# cycle, as the interpreter in the lockstep harness)\n"
+		         "# cpu_recompiler: off (Gopher64's VR4300 interpreter), exact (PSGopher's recompiler: the interpreter's results,\n"
+		         "# cycle for cycle) or fast (the instruction cache not emulated, its time not counted: not Gopher64's timing)\n"
 		         "cpu_recompiler = %s\n",
 		         kPakWords[std::clamp(pak[0], 0, 3)], kPakWords[std::clamp(pak[1], 0, 3)], kPakWords[std::clamp(pak[2], 0, 3)],
 		         kPakWords[std::clamp(pak[3], 0, 3)], threadLayout ? "on" : "off",
-		         rspParallel == 2 ? "recompiler" : rspParallel ? "parallel" : "original", cpuRecompiler ? "on" : "off");
+		         rspParallel == 2 ? "recompiler" : rspParallel ? "parallel" : "original", cpuRecompiler == 2 ? "fast" : cpuRecompiler ? "exact" : "off");
 	}
 	{
 		static const char *const kSharpeningWords[] = { "off", "low", "medium", "high" };
@@ -398,7 +398,7 @@ const Field kFields[] = {
 	{ "downsample", [](const TitleSettings &t) -> int64_t { return t.downsample; }, [](TitleSettings &t, int64_t v) { t.downsample = (int)std::clamp<int64_t>(v, 0, 3); } },
 	{ "vi_timing", [](const TitleSettings &t) -> int64_t { return t.viTiming; }, [](TitleSettings &t, int64_t v) { t.viTiming = v ? 1 : 0; } },
 	{ "cpu_timing", [](const TitleSettings &t) -> int64_t { return t.cpuTiming; }, [](TitleSettings &t, int64_t v) { t.cpuTiming = v ? 1 : 0; } },
-	{ "cpu_recompiler", [](const TitleSettings &t) -> int64_t { return t.cpuRecompiler; }, [](TitleSettings &t, int64_t v) { t.cpuRecompiler = v ? 1 : 0; } },
+	{ "cpu_recompiler", [](const TitleSettings &t) -> int64_t { return t.cpuRecompiler; }, [](TitleSettings &t, int64_t v) { t.cpuRecompiler = (int)std::clamp<int64_t>(v, 0, 2); } },
 	{ "idle_thread", [](const TitleSettings &t) -> int64_t { return t.idleThread; }, [](TitleSettings &t, int64_t v) { t.idleThread = v ? 1 : 0; } },
 	{ "rsp_parallel", [](const TitleSettings &t) -> int64_t { return t.rspParallel; },
 	  [](TitleSettings &t, int64_t v) { t.rspParallel = (int)std::clamp<int64_t>(v, 0, 2); } },
@@ -514,9 +514,10 @@ void TitleSettings::applyHdr() const
 	               : rspParallel   ? "parallel (each task on a second core while the VR4300 goes on)"
 	                               : "original (Gopher64's bursts on the emulation thread)");
 	/* the VR4300: read when the game's CPU starts (cpu_jit.rs) */
-	setenv("PSGOPHER_CPU_JIT", cpuRecompiler ? "on" : "off", 1);
-	say("cpu: %s", cpuRecompiler ? "recompiler (straight-line code compiled, the rest through the interpreter's handlers)"
-	                             : "original (Gopher64's interpreter)");
+	setenv("PSGOPHER_CPU_JIT", cpuRecompiler == 2 ? "fast" : cpuRecompiler ? "on" : "off", 1);
+	say("cpu: %s", cpuRecompiler == 2 ? "fast recompiler (no instruction cache: blocks from RDRAM, chained; not Gopher64's timing)"
+	               : cpuRecompiler    ? "recompiler (the interpreter's results, cycle for cycle)"
+	                                  : "original (Gopher64's interpreter)");
 	/* each port's pak at the start: read when the PIF starts (pif.rs) */
 	{
 		static const char *const kPakWords[] = { "auto", "controller", "rumble", "none" };

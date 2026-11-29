@@ -23,6 +23,20 @@ headers). Everything runs under AddressSanitizer and UBSan. The runner writes `b
 | `test_quickmenu` | the in-game quick menu over a stand-in frame (a small software rasterizer in place of the interface's overlay): each answer (resume, save and load a probe, reset, quit), one step per press, the stats overlay; pictures in `menu-pictures/quickmenu/` |
 | `test_rust_abi` | `ps5/host/rust_abi.c`: its FreeBSD 12 structures against Rust's libc's own offsets (`ps5/tests/rust_abi_offsets`, built for `x86_64-unknown-freebsd`) and the converters against FreeBSD 11 answers |
 
+## The recompilers
+
+```bash
+PSGOPHER_CPU_JIT=on ps5/tests/run-lockstep.sh compare --rom PATH --vis 300 --rsp-every 1 [--state FILE]
+B=/tmp/psgopher-lockstep/target/release/lockstep     # (built by run-lockstep.sh)
+for m in fastinterp fast; do PSGOPHER_CPU_JIT=$m $B trace --core candidate --rom PATH --vis 300 --rsp-every 4 --out /tmp/tr.$m; done
+$B diff-traces /tmp/tr.fastinterp /tmp/tr.fast
+```
+
+The Recompiler (`on`) against the original interpreter, COUNT included; the Fast Recompiler against
+the fast mode interpreted (`fastinterp`: Gopher64's handlers, instructions from RDRAM), as it is not
+Gopher64's timing. A trace at every RSP task is ~700 MB for 300 VIs of a heavy scene: `--rsp-every 4`
+or more. `PSGOPHER_CPU_JIT_PERFMAP=1` writes `/tmp/perf-PID.map` for `perf report` by block.
+
 ## Frame generation (Crux2's module)
 
 ```bash

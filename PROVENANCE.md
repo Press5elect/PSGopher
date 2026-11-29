@@ -54,6 +54,10 @@ The following components hold PSGopher's own PS5 work, written for Press5elect:
   in the patch), the glue that runs ParaLLEl-RSP inside Gopher64's RSP and its changes to ParaLLEl-RSP
   (`ps5/patches/parallel-rsp/ps5.patch`: Gopher64's DMA rules, the instruction count, the console's code
   memory, the trace build); ParaLLEl-RSP and GNU Lightning themselves are credited in `NOTICE`.
+- **The VR4300's recompilers** (`src/device/cpu_jit.rs`, `cpu_jit_fast.rs` in the patch): PSGopher's
+  own; the fast one follows the design Salsa64 (ricowp81, GPL-2.0-or-later, an N64 emulator for the
+  PS3) describes (no instruction cache, long chained blocks, a block checked against RDRAM's writes),
+  with none of its code.
 - **The settings' words and their check** (`ps5/tools/settings-words.*`).
 - **Builds and packaging**: the build, the source check, the PGO tooling, the release ZIP and the
   home-screen pictures (`ps5/tools/`).
