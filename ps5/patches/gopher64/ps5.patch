@@ -9224,10 +9224,10 @@ index 2823aef..29917f3 100644
  }
 diff --git a/src/device/rsp_parallel.rs b/src/device/rsp_parallel.rs
 new file mode 100644
-index 0000000..64ef517
+index 0000000..8cf286b
 --- /dev/null
 +++ b/src/device/rsp_parallel.rs
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,281 @@
 +// PSGopher: the RSP's tasks on a second core (BENCH > Emulation > RSP, "Parallel"; off by default:
 +// "Original" is Gopher64's own, every burst of the RSP on the emulation thread between the VR4300's
 +// events).
@@ -9270,6 +9270,7 @@ index 0000000..64ef517
 +    pub intr_set: bool,
 +    pub intr_clear: bool,
 +    pub bail: bool,
++    pub host_ns: u64, // the worker's time on it
 +    // the emulation thread's
 +    pub in_flight: bool,
 +    pub start: u64, // COUNT when it started (kept with COUNT by translate_events)
@@ -9305,6 +9306,9 @@ index 0000000..64ef517
 +    // thread_layout.c (the console's): the worker's processors under each game's Thread Layout
 +    #[cfg(target_vendor = "sie")]
 +    fn psgopher_layout_rsp_thread();
++    // bench.c: the video line's figures
++    #[cfg(target_vendor = "sie")]
++    fn psgopher_rsp_parallel_task(worker_ns: u64, wait_ns: u64, handed_back: i32);
 +}
 +
 +/// From the RSP's init: the setting, and the worker (started once, before the game's first VI, so
@@ -9346,9 +9350,11 @@ index 0000000..64ef517
 +        let w = unsafe { (*(job as *mut std::mem::MaybeUninit<device::Device>)).assume_init_mut() };
 +        // (a fault in the task hands it back unfinished: the emulation thread's bursts meet it again
 +        // and report it the usual way, instead of the game waiting for a worker that is gone)
++        let began = std::time::Instant::now();
 +        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_task(w))).is_err() {
 +            w.rsp.task.bail = true;
 +        }
++        w.rsp.task.host_ns = began.elapsed().as_nanos() as u64;
 +        let mut done = SHARED.done_lock.lock().unwrap();
 +        *done = true;
 +        SHARED.done_cond.notify_all();
@@ -9443,12 +9449,18 @@ index 0000000..64ef517
 +    if !device.rsp.task.in_flight {
 +        return;
 +    }
++    let waited = std::time::Instant::now();
 +    {
++        #[cfg(target_vendor = "sie")]
++        let _where = crate::psgopher::where_in(crate::psgopher::place::RSP);
 +        let mut done = SHARED.done_lock.lock().unwrap();
 +        while !*done {
 +            done = SHARED.done_cond.wait(done).unwrap();
 +        }
 +    }
++    let waited = waited.elapsed().as_nanos() as u64;
++    #[cfg(not(target_vendor = "sie"))]
++    let _ = waited;
 +    // (the worker wrote through its own copy: nothing of this Device is assumed unchanged)
 +    let device = std::hint::black_box(device);
 +    let w = unsafe { (*WORKER_DEVICE.get().unwrap().0).assume_init_mut() };
@@ -9489,7 +9501,10 @@ index 0000000..64ef517
 +        device.rsp.task.last_length[kind] = task.cycles;
 +    }
 +    #[cfg(target_vendor = "sie")]
-+    crate::psgopher::emu_add(1, task.cycles);
++    {
++        crate::psgopher::emu_add(1, task.cycles);
++        unsafe { psgopher_rsp_parallel_task(task.host_ns, waited, task.bail as i32) };
++    }
 +    // the task's end (or, handed back, where Gopher64's bursts go on)
 +    let now = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
 +    device::events::create_event_at(device, device::events::EVENT_TYPE_SP, (start + task.cycles).max(now));

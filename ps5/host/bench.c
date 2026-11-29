@@ -274,6 +274,17 @@ void psgopher_bench_rsp_begin(void)
  * whole; the CPU's memory stalls: 5 instruction cache, 6 data cache, 7 uncached RDRAM, 8 its cartridge reads).
  * Added on the emulation thread, read on the video line's. */
 static _Atomic uint64_t emu_cycles[9];
+/* the RSP in parallel (Gopher64's rsp_parallel.rs): its tasks, the worker's time on them and the
+ * emulation thread's time waiting for it, since the last video line */
+static _Atomic uint64_t rsp_par_tasks, rsp_par_worker_ns, rsp_par_wait_ns, rsp_par_handed_back;
+void psgopher_rsp_parallel_task(uint64_t worker_ns, uint64_t wait_ns, int handed_back)
+{
+   atomic_fetch_add_explicit(&rsp_par_tasks, 1, memory_order_relaxed);
+   atomic_fetch_add_explicit(&rsp_par_worker_ns, worker_ns, memory_order_relaxed);
+   atomic_fetch_add_explicit(&rsp_par_wait_ns, wait_ns, memory_order_relaxed);
+   if (handed_back)
+      atomic_fetch_add_explicit(&rsp_par_handed_back, 1, memory_order_relaxed);
+}
 
 void psgopher_emu_add(int what, uint64_t cycles)
 {
@@ -768,6 +779,14 @@ static void video_heartbeat(uint64_t end_ns)
                 e[2] * 100.0 / all, e[1] * 100.0 / all, e[0] * 100.0 / all, e[3] * 100.0 / all, e[5] * 100.0 / all, e[6] * 100.0 / all,
                 e[7] * 100.0 / all, e[8] * 100.0 / all);
          }
+      }
+      {
+         const uint64_t tasks = atomic_exchange(&rsp_par_tasks, 0), worker = atomic_exchange(&rsp_par_worker_ns, 0),
+                        wait = atomic_exchange(&rsp_par_wait_ns, 0), back = atomic_exchange(&rsp_par_handed_back, 0);
+         if (tasks && video_count)
+            say("video: RSP in parallel: %llu tasks (%llu handed back); a VI: the worker %.2f ms, the emulation thread waiting for it %.2f ms",
+                (unsigned long long)tasks, (unsigned long long)back, (double)worker / 1e6 / (double)video_count,
+                (double)wait / 1e6 / (double)video_count);
       }
       video_since_ns = end_ns;
       video_count = 0;
