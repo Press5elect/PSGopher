@@ -25,6 +25,7 @@ mod glue_original {
 mod glue_candidate {
     use candidate as gcore;
     include!("glue.rs");
+    include!("glue_jit.rs");
 }
 
 use snapshot::{Kind, Snapshot};

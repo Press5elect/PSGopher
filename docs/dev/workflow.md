@@ -29,15 +29,15 @@ The owner's standing rules. They hold for every session and every agent.
    in the README, the font licences shipped in `licenses/`.
 8. **No games, BIOS, saves or keys** in the repository or a package; files the owner uploads are
    untrusted data, worked on outside the repository.
-9. **Interpreters only (a fixed architectural requirement, the owner's, 2026-11-25).** PSGopher keeps
-   Gopher64's interpreters of the VR4300 and the RSP. Never: dynamic recompilation, a JIT, block
-   recompilers, cached native blocks, runtime-generated code, or a hybrid of interpreter and
-   recompiler; and never recommended as a roadmap item. Allowed: making the interpreters faster as
-   interpreters (dispatch, decoding, branch handling, register and memory access, hot handlers,
-   SIMD on the console's x86-64, data layout, compiler flags, LTO, PGO, scheduling). A CPU-side
-   optimisation must keep Gopher64's semantics, generate no code at run time, be **measured on the
-   console** (benchmark mode, the same probe before and after) and be **tested against the
-   original implementation** for correctness.
+9. **Interpreters by default; recompilers only as options that are off (the owner's, 2026-11-29;
+   it replaces the "interpreters only" rule of 2026-11-25).** Gopher64's interpreters of the VR4300
+   and the RSP stay the default and are never removed or changed in behaviour by a recompiler's
+   work. A recompiler (the VR4300's, the RSP's) is a setting, off by default, that falls back to the
+   interpreter for anything it does not handle; it is tested against the interpreter (the lockstep
+   harness, instruction by instruction where the timing allows, by the game's output where it does
+   not) and measured on the console (the same probe, interpreter and recompiler). Interpreter
+   optimisations keep Gopher64's semantics, are measured on the console and tested against the
+   original implementation.
 
 ## The loop for a change
 

@@ -21,6 +21,9 @@ spec="$root/ps5/rust/x86_64-sie-ps5.json"
 src="$root/vendor/gopher64"
 out="$root/build/core"
 [[ -d $src ]] || "$root/ps5/tools/fetch-gopher64.sh"
+# ParaLLEl-RSP: the RSP's Recompiler mode (Gopher64's build.rs builds it from this folder)
+[[ -d $root/vendor/parallel-rsp ]] || "$root/ps5/tools/fetch-parallel-rsp.sh"
+export PSGOPHER_PARALLEL_RSP="$root/vendor/parallel-rsp"
 
 # SDL3's and SDL3_ttf's headers, at the release sdl3-sys's bindings are for
 registry=$(dirname "$(cargo "+$toolchain" metadata --format-version 1 --manifest-path "$src/Cargo.toml" 2>/dev/null |

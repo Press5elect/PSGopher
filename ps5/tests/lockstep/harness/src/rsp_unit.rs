@@ -181,10 +181,53 @@ pub fn run(trials: u64, seed: u64) -> bool {
     let mut cand = crate::glue_candidate::Unit::new();
     let mut rng = Rng::new(seed);
     let mut tally = Tally { rows: Vec::new() };
+    // the candidate's RSP recompiler, where it was built (PSGopher's RSP Recompiler mode): the same
+    // instruction with a break after it in IMEM, run as a task, against the candidate's interpreter
+    // on that same IMEM; everything but the branch state and IMEM's pre-decode compared
+    let mut recompiled_checks = 0u64;
     let mut check = |tally: &mut Tally, name: &str, st: &RspState, op: u32, pc: u32| {
         let a = orig.exec(st, op, pc);
         let b = cand.exec(st, op, pc);
         tally.add(name, a == b, || describe(op, pc, st, &a, &b));
+        recompiled_checks += 1;
+        if name == "break" || (name == "mtc2" && recompiled_checks % 64 != 0) {
+            return;
+        }
+        let mut st2 = st.clone();
+        st2.mem[0x1000 + pc as usize..0x1004 + pc as usize].copy_from_slice(&op.to_be_bytes());
+        let after = 0x1000 + ((pc as usize + 4) & 0xFFC);
+        st2.mem[after..after + 4].copy_from_slice(&0x0000_000Du32.to_be_bytes());
+        st2.decode_imem = true;
+        let Some(j) = cand.exec_recompiled(&st2, pc) else { return };
+        let i = cand.exec(&st2, op, pc);
+        // (register 0: the unit runner leaves the interpreter's write to it, which the RSP's loop
+        // clears before the next instruction)
+        let same = i.gpr[1..] == j.gpr[1..] && i.vpr == j.vpr && i.acc == j.acc && i.flags == j.flags && i.div == j.div && i.mem == j.mem;
+        // a vector store that reaches DMEM's last 16 bytes: Gopher64's interpreter writes on into IMEM
+        // there (ssv/slv/sdv with an aligned element copy past 0xFFF), ParaLLEl-RSP wraps within DMEM
+        // as the RSP's 12-bit DMEM address does: counted apart, as a known difference
+        let at_end = (op >> 26) == 0x3A && {
+            let scale = LS_SCALE[(((op >> 11) & 31) as usize).min(11)];
+            let off = (((op & 0x7F) as i32) << 25) >> 25;
+            (st2.gpr[((op >> 21) & 31) as usize].wrapping_add((off * scale) as u32) & 0xFFF) >= 0xFF0
+        };
+        // SPECIAL functs 1, 5 and 44 are undefined: Gopher64 runs them as shifts, ParaLLEl-RSP as no-ops
+        let undefined = matches!(name, "special1" | "special5" | "special44");
+        let name = if at_end && !same {
+            format!("{name} at DMEM's end (known difference)")
+        } else if undefined && !same {
+            format!("{name}, undefined (known difference)")
+        } else {
+            name.to_string()
+        };
+        tally.add(&format!("recompiled {name}"), same, || {
+            let mut j2 = RspState { decode: i.decode, branch: i.branch, broken: i.broken, decode_imem: i.decode_imem, ..j.clone() };
+            j2.gpr[0] = i.gpr[0];
+            let base = st2.gpr[((op >> 21) & 31) as usize];
+            format!("(base register {base:#x}) ") + &describe(op, pc, &st2, &i, &j2)
+                .replace("original", "interpreter")
+                .replace("candidate", "recompiler")
+        });
     };
 
     // vector ALU
@@ -296,6 +339,10 @@ pub fn run(trials: u64, seed: u64) -> bool {
     let mut failed = false;
     let total: u64 = tally.rows.iter().map(|r| r.1).sum();
     for (name, n, bad, example) in &tally.rows {
+        if *bad > 0 && name.contains("(known difference)") {
+            println!("rsp-unit: {name}: {bad} of {n}");
+            continue;
+        }
         if *bad > 0 {
             failed = true;
             println!("rsp-unit: {name}: {bad} of {n} states differ; first:\n    {}", example.as_ref().unwrap());

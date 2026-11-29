@@ -13,6 +13,9 @@ path = "src/lib.rs"
 [features]
 gui = []
 
+[build-dependencies]
+cc = "1.2"
+
 [dependencies]
 zip = "9.0"
 sevenz-rust2 = "0.25"

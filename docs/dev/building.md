@@ -69,6 +69,7 @@ ps5/tools/build.sh
 | sources current? | `ps5/tools/check-sources.sh` | stops if a pin is behind (`PSGOPHER_ALLOW_STALE=1` builds anyway) |
 | the SDK at its pin | `ps5/tools/setup-sdk.sh` | `.deps/native/ps5-payload-sdk` |
 | Gopher64 at its pin + patch | `ps5/tools/fetch-gopher64.sh` | `vendor/gopher64` |
+| ParaLLEl-RSP (with GNU Lightning) at its pin + patch: the RSP's Recompiler mode | `ps5/tools/fetch-parallel-rsp.sh` (`--export`, `--check`); `build-core.sh` passes it as `PSGOPHER_PARALLEL_RSP` | `vendor/parallel-rsp` |
 | the core | `ps5/tools/build-core.sh` | `build/core/x86_64-sie-ps5/psgopher/libgopher64.a` (the `psgopher` profile: release with fat LTO and one codegen unit) |
 | libsmb2, libnfs, Dear ImGui, the fonts (Bricolage Grotesque, JetBrains Mono) at their pins | `ps5/tools/build-deps.sh` | `.deps/src`, `.deps/ports` |
 | the sandbox exit's helper | `ps5/tools/build-elevator.sh` | `build/sandbox-elevator.elf` |
@@ -106,6 +107,7 @@ behind (`PSGOPHER_ALLOW_STALE=1` builds anyway):
 | Source | Pinned in |
 | --- | --- |
 | Gopher64 | `revision=` in `ps5/tools/fetch-gopher64.sh` |
+| ParaLLEl-RSP | `revision=` in `ps5/tools/fetch-parallel-rsp.sh` |
 | libsmb2, libnfs, Dear ImGui, the fonts | `ps5/tools/build-deps.sh` |
 | The payload SDK fork | `ps5/tools/setup-sdk.sh` |
 | RADV | PS5_Vulkan's Mesa pin with Crux2's patch series (D13 in [`architecture.md`](architecture.md)); the check compares Crux2's patch list |

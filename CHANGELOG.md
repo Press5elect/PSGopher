@@ -4,6 +4,20 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
+- Added: **RSP Recompiler** (BENCH > Emulation > RSP: Original, the default; Parallel; Recompiler):
+  Parallel's worker runs each task in ParaLLEl-RSP's recompiled code (upstream ParaLLEl-RSP with GNU
+  Lightning, `ps5/tools/fetch-parallel-rsp.sh` and `ps5/patches/parallel-rsp/ps5.patch`). Its DMAs follow
+  Gopher64's rules (an 8-byte-aligned address and skip: ParaLLEl-RSP's own differed, found task by
+  task), its code is in the console's executable memory (`ps5platform/exec.h`). Checked against
+  Gopher64's interpreter: the RSP unit test runs every instruction kind through both (291 kinds, 1.9
+  million executions; the same results but for vector stores that reach DMEM's last 16 bytes, which
+  Gopher64 writes on into IMEM and ParaLLEl-RSP wraps, and three undefined opcodes), and in the harness
+  every task of `NQ2E`'s two probes and of another game from boot ran through both and left the same
+  RSP, DMEM, RDRAM and command lists (over 4,500 tasks).
+- Changed: RSP Parallel ends a task at its own end again: a task was collected at the last task's
+  length, so a shorter one ended late and a game drew fewer frames (301 against 396 in 600 VIs of
+  `NQ2E`'s probe); it is now collected at three quarters of the shortest of the last four, and the
+  frames are Original's (396, 395).
 - Added: **RSP** (BENCH > Emulation, and per game): Original (Gopher64's, the default: the RSP in
   bursts between the VR4300's events, on the emulation thread) or Parallel: each RSP task runs whole
   on a second core while the VR4300 goes on, its DMAs at once, the RDP command lists it starts copied

@@ -1952,8 +1952,8 @@ void Frontend::bench(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f
 		                           "Selects how long a picture lasts when a game sets a video mode no television could show. Accurate keeps the N64's timing, which runs such a game many times too fast and shows it slowed down. Compatible gives it the 60 pictures a second most emulators do, which some romhacks are made for.",
 		                           { { "Accurate", 0 }, { "Compatible", 1 } }, 0));
 		s.rows.push_back(field_row("rsp_parallel", "RSP",
-		                           "Selects where the emulated RSP runs. Original runs it in turn with the CPU, as Gopher64 does. Parallel runs its tasks on a second core, which speeds up heavy games but changes the RSP's timing.",
-		                           { { "Original", 0 }, { "Parallel", 1 } }, 0));
+		                           "Selects how the emulated RSP runs. Original runs it in turn with the CPU, as Gopher64 does. Parallel runs its tasks on a second core, and Recompiler also recompiles them, which speeds up heavy games but changes the RSP's timing.",
+		                           { { "Original", 0 }, { "Parallel", 1 }, { "Recompiler", 2 } }, 0));
 		s.rows.push_back(field_row("idle_thread", "Idle Thread",
 		                           "Selects how a game's idle thread is run when it only hands the CPU back in a loop. Run runs every turn of the loop, which costs more processing the faster the clock. Skip goes straight to the next event, as for an ordinary idle loop, which keeps fast clocks smooth.",
 		                           { { "Run", 0 }, { "Skip", 1 } }, 0));

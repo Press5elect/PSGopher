@@ -74,6 +74,8 @@ for name in original candidate; do
     rm -rf "${core:?}"; mkdir -p "$core/src" "$core/data"
     sed "s/@NAME@/$name/" "$here/core/Cargo.toml.in" > "$core/Cargo.toml"
     cp "$here"/core/*.rs "$core/src/"
+    rm -f "$core/src/build.rs"
+    cp "$here/core/build.rs" "$core/"
     cp -r "$work/trees/$name/src/." "$core/src/"
     cp "$work/trees/$name/data/cheats.json" "$core/data/"
     python3 -I - "$core/src/device/rsp_interface.rs" <<'EOF'
@@ -105,6 +107,8 @@ EOF
 [[ -f $ws/Cargo.lock ]] || cp "$candidate/Cargo.lock" "$ws/Cargo.lock"
 
 export CARGO_TARGET_DIR="$work/target"
+# ParaLLEl-RSP for the RSP's Recompiler mode (core/build.rs), when it has been fetched
+[[ -d $root/vendor/parallel-rsp ]] && export PSGOPHER_PARALLEL_RSP="$root/vendor/parallel-rsp"
 echo "==> building original ($( [[ -n $original_dir ]] && echo "$original_dir" || echo "${original_ref:0:12}")) and candidate ($candidate)" >&2
 (cd "$ws" && cargo "+$toolchain" build -q --release -p lockstep-harness)
 bin="$CARGO_TARGET_DIR/release/lockstep"

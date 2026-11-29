@@ -50,7 +50,7 @@ index cdbc25b..e56a765 100644
  inherits = "release"
  debug = true
 diff --git a/build.rs b/build.rs
-index d4bd4a1..082beb0 100644
+index d4bd4a1..f4f3873 100644
 --- a/build.rs
 +++ b/build.rs
 @@ -1,4 +1,22 @@
@@ -104,7 +104,18 @@ index d4bd4a1..082beb0 100644
      volk_build.flag(opt_flag);
      rdp_build.flag(opt_flag);
      simd_build.flag(opt_flag);
-@@ -211,8 +229,12 @@ fn main() {
+@@ -163,6 +181,10 @@ fn main() {
+     rdp_build.compile("parallel-rdp");
+     retroachievements_build.compile("retroachievements");
+ 
++    // PSGopher: ParaLLEl-RSP (vendor/parallel-rsp with PSGopher's patch), the RSP's Recompiler mode
++    // (src/device/rsp_parallel.rs), built when PSGOPHER_PARALLEL_RSP names its folder
++    psgopher_parallel_rsp(opt_flag);
++
+     let out_path = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+ 
+     let mut retroachievements_builder = bindgen::Builder::default()
+@@ -211,8 +233,12 @@ fn main() {
          .allowlist_function("rdp_onscreen_message")
          .allowlist_function("rdp_check_callback")
          .allowlist_function("rdp_check_rdram")
@@ -117,6 +128,59 @@ index d4bd4a1..082beb0 100644
          .allowlist_function("rdp_load_state")
          .allowlist_function("rdp_idle")
          .allowlist_function("rdp_set_fps")
+@@ -315,3 +341,52 @@ fn main() {
+         println!("cargo:rustc-cfg=ra_hardcore_enabled");
+     }
+ }
++
++// PSGopher: ParaLLEl-RSP and GNU Lightning (its x86-64 code generator), as one static library; the
++// cfg psgopher_rsp_jit tells the core it is there
++fn psgopher_parallel_rsp(opt_flag: &str) {
++    println!("cargo::rustc-check-cfg=cfg(psgopher_rsp_jit)");
++    println!("cargo::rerun-if-env-changed=PSGOPHER_PARALLEL_RSP");
++    let Ok(dir) = std::env::var("PSGOPHER_PARALLEL_RSP") else {
++        return;
++    };
++    let dir = std::path::PathBuf::from(dir);
++    println!("cargo::rerun-if-changed={}", dir.display());
++    let ps5 = std::env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("sie");
++    let mut lightning = cc::Build::new();
++    lightning
++        .include(dir.join("lightning/include"))
++        .define("HAVE_MMAP", "1")
++        .flag(opt_flag)
++        .warnings(false);
++    for f in ["jit_disasm.c", "jit_memory.c", "jit_names.c", "jit_note.c", "jit_print.c", "jit_size.c", "lightning.c"] {
++        lightning.file(dir.join("lightning/lib").join(f));
++    }
++    lightning.compile("psgopher_lightning");
++    let mut rsp = cc::Build::new();
++    rsp.cpp(true)
++        .std("c++17")
++        .include(&dir)
++        .include(dir.join("arch/simd/rsp"))
++        .include(dir.join("lightning/include"))
++        .define("PSGOPHER_INTEGRATION", None)
++        .flag(opt_flag)
++        .flag("-msse4.1")
++        .warnings(false);
++    if ps5 {
++        rsp.define("PSGOPHER_PS5", None);
++    }
++    for f in ["psgopher_rsp_jit.cpp", "rsp_jit.cpp", "jit_allocator.cpp", "rsp_disasm.cpp"] {
++        rsp.file(dir.join(f));
++    }
++    for sub in ["rsp", "arch/simd/rsp"] {
++        for entry in std::fs::read_dir(dir.join(sub)).unwrap() {
++            let path = entry.unwrap().path();
++            if path.extension().is_some_and(|e| e == "cpp") {
++                rsp.file(path);
++            }
++        }
++    }
++    rsp.compile("psgopher_parallel_rsp");
++    println!("cargo::rustc-cfg=psgopher_rsp_jit");
++}
 diff --git a/parallel-rdp/interface.cpp b/parallel-rdp/interface.cpp
 index b741e0d..3c46851 100644
 --- a/parallel-rdp/interface.cpp
@@ -9224,10 +9288,10 @@ index 2823aef..29917f3 100644
  }
 diff --git a/src/device/rsp_parallel.rs b/src/device/rsp_parallel.rs
 new file mode 100644
-index 0000000..8cf286b
+index 0000000..f7c7874
 --- /dev/null
 +++ b/src/device/rsp_parallel.rs
-@@ -0,0 +1,281 @@
+@@ -0,0 +1,633 @@
 +// PSGopher: the RSP's tasks on a second core (BENCH > Emulation > RSP, "Parallel"; off by default:
 +// "Original" is Gopher64's own, every burst of the RSP on the emulation thread between the VR4300's
 +// events).
@@ -9242,9 +9306,9 @@ index 0000000..8cf286b
 +//  - a task that spins on something only the VR4300 can change (many short bursts in a row) is
 +//    handed back unfinished and ends in Gopher64's own bursts.
 +// The emulation thread collects the task (join) when the VR4300 touches the RSP's or the RDP's
-+// registers or memory, at a save state, or at the SP event set at the start for the task's expected
-+// end (the last task of its kind's length): only then does it wait, and only at those points, so a
-+// run is the same every time whatever the host's speed. The task ends (its break, the SP interrupt)
++// registers or memory, at a save state, or at the SP event set at the start a little before the
++// task's expected end (three quarters of the shortest of its kind's last four): only then does it
++// wait, and only at those points, so a run is the same every time whatever the host's speed. The task ends (its break, the SP interrupt)
 +// at its start plus its RSP and DMA time, or when collected if that is later. Its results reach
 +// RDRAM as the worker makes them, as in emulators that run a whole task at once; a game that
 +// changes a task's data while it runs can differ.
@@ -9252,6 +9316,8 @@ index 0000000..8cf286b
 +use std::sync::atomic::{AtomicBool, Ordering};
 +
 +pub static ENABLED: AtomicBool = AtomicBool::new(false);
++// the RSP's Recompiler mode: the worker runs each task in ParaLLEl-RSP's recompiled code (jit below)
++pub static RECOMPILER: AtomicBool = AtomicBool::new(false);
 +
 +/// A command list the task started: words as parallel-rdp takes them, and when (CPU cycles into the task)
 +#[derive(Clone, Default)]
@@ -9276,7 +9342,10 @@ index 0000000..8cf286b
 +    pub start: u64, // COUNT when it started (kept with COUNT by translate_events)
 +    pub kind: usize,
 +    pub sync_until_halt: bool, // a task handed back: Gopher64's own bursts until it halts
-+    pub last_length: [u64; 4], // the last task of each kind's length, the next one's expected end
++    // each kind's last four lengths: the next one is collected at three quarters of the shortest, a
++    // point its real end is almost always past, so that the end is set where it falls (collected
++    // later, a shorter task would end late and the game slow down)
++    pub last_lengths: [[u64; 4]; 4],
 +}
 +
 +struct Shared {
@@ -9314,10 +9383,16 @@ index 0000000..8cf286b
 +/// From the RSP's init: the setting, and the worker (started once, before the game's first VI, so
 +/// that under Thread Layout it does not inherit the emulation thread's processor)
 +pub fn init() {
-+    ENABLED.store(
-+        std::env::var("PSGOPHER_RSP_PARALLEL").is_ok_and(|v| v == "on"),
-+        Ordering::Relaxed,
-+    );
++    // PSGOPHER_RSP_PARALLEL: off (Original), on (Parallel), recompiler (Recompiler: Parallel, each
++    // task recompiled; Parallel where the core was built without ParaLLEl-RSP)
++    let mode = std::env::var("PSGOPHER_RSP_PARALLEL").unwrap_or_default();
++    ENABLED.store(mode == "on" || mode == "recompiler", Ordering::Relaxed);
++    RECOMPILER.store(mode == "recompiler" && cfg!(psgopher_rsp_jit), Ordering::Relaxed);
++    // (the last game's recompiled code freed: no task runs between games)
++    #[cfg(psgopher_rsp_jit)]
++    if STARTED.is_completed() {
++        jit::reset();
++    }
 +    if !ENABLED.load(Ordering::Relaxed) {
 +        return;
 +    }
@@ -9364,6 +9439,14 @@ index 0000000..8cf286b
 +// The task, on the worker: Gopher64's bursts one after another, with what do_task and rsp_event do
 +// between them that concerns the RSP alone
 +fn run_task(w: &mut device::Device) {
++    #[cfg(psgopher_rsp_jit)]
++    if RECOMPILER.load(Ordering::Relaxed) {
++        return jit::run_task(w);
++    }
++    run_task_interpreter(w)
++}
++
++fn run_task_interpreter(w: &mut device::Device) {
 +    let mut short_bursts = 0u32;
 +    loop {
 +        w.rsp.cpu.sync_point = false;
@@ -9436,11 +9519,16 @@ index 0000000..8cf286b
 +    device.rsp.task.start = now;
 +    device.rsp.task.kind = kind;
 +    // collected at the expected end at the latest
-+    let expected = device.rsp.task.last_length[kind];
++    let expected = device.rsp.task.last_lengths[kind].iter().min().copied().unwrap_or(0) * 3 / 4;
 +    device::events::create_event(device, device::events::EVENT_TYPE_SP, expected);
 +    *SHARED.done_lock.lock().unwrap() = false;
 +    *SHARED.job.lock().unwrap() = Some(wd.0 as usize);
 +    SHARED.wake.notify_one();
++    // (the recompiler's verification compares RDRAM: nothing else may change it meanwhile)
++    #[cfg(psgopher_rsp_jit)]
++    if RECOMPILER.load(Ordering::Relaxed) && jit::verifying() {
++        join(device);
++    }
 +    true
 +}
 +
@@ -9498,7 +9586,9 @@ index 0000000..8cf286b
 +    device.rsp.task.in_flight = false;
 +    device.rsp.task.sync_until_halt = task.bail;
 +    if !task.bail {
-+        device.rsp.task.last_length[kind] = task.cycles;
++        let lengths = &mut device.rsp.task.last_lengths[kind];
++        lengths.rotate_right(1);
++        lengths[0] = task.cycles;
 +    }
 +    #[cfg(target_vendor = "sie")]
 +    {
@@ -9508,6 +9598,332 @@ index 0000000..8cf286b
 +    // the task's end (or, handed back, where Gopher64's bursts go on)
 +    let now = device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG];
 +    device::events::create_event_at(device, device::events::EVENT_TYPE_SP, (start + task.cycles).max(now));
++}
++
++/// The lockstep harness's RSP unit test: from SP_PC to a break, in the recompiled code, on this
++/// Device (false when the core was built without ParaLLEl-RSP)
++#[allow(dead_code)] // (the harness's alone)
++pub fn unit_recompiled(w: &mut device::Device) -> bool {
++    #[cfg(psgopher_rsp_jit)]
++    {
++        static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++        if RUNS.fetch_add(1, Ordering::Relaxed) % 2000 == 1999 {
++            jit::reset();
++        }
++        jit::run_task_jit(w);
++        true
++    }
++    #[cfg(not(psgopher_rsp_jit))]
++    {
++        let _ = w;
++        false
++    }
++}
++
++// The RSP's Recompiler mode: the task in ParaLLEl-RSP's recompiled code (vendor/parallel-rsp,
++// psgopher_rsp_jit.cpp), on the worker's copy of the RSP: the same DMAs, command lists and SP_STATUS
++// handling as the interpreter's worker, its length the instructions it ran (one cycle each, as a
++// burst counts them less the pairing of scalar and vector instructions) plus its DMAs' time
++#[cfg(psgopher_rsp_jit)]
++mod jit {
++    use crate::device;
++
++    #[repr(C)]
++    struct JitTask {
++        sp_regs: *mut u32,
++        dpc_regs: *mut u32,
++        mem: *mut u8,
++        rdram: *mut u8,
++        rdram_size: u32,
++        gpr: *mut u32,
++        vpr: *mut u16,
++        accl: *mut u16,
++        accm: *mut u16,
++        acch: *mut u16,
++        vcol: *mut u16,
++        vcoh: *mut u16,
++        vccl: *mut u16,
++        vcch: *mut u16,
++        vce: *mut u16,
++        divin: *mut i16,
++        divout: *mut i16,
++        divdp: *mut u8,
++        pc: u32,
++        instructions: u64,
++        dma_cycles: u64,
++        broken: i32,
++        intr_set: i32,
++        handed_back: i32,
++        delay_slot: i32,
++        branch_target: u32,
++        context: *mut std::ffi::c_void,
++        rdp_list: extern "C" fn(*mut std::ffi::c_void, u64, u64, *const u32, u32),
++        trace: Option<extern "C" fn(*mut std::ffi::c_void, u32, u32)>,
++    }
++
++    // The trace build's instruction-by-instruction check (the lockstep harness, PSGOPHER_RSP_TRACE in
++    // ParaLLEl-RSP and PSGOPHER_RSP_JIT_TRACE_TASK=n): a shadow of the worker's RSP stepped by Gopher64's
++    // interpreter, compared with the recompiled code's state before each instruction
++    struct Shadow {
++        device: *mut device::Device,
++        previous: Option<(u32, u32)>,
++        done: bool,
++    }
++    unsafe impl Send for Shadow {}
++    static SHADOW: std::sync::Mutex<Option<Shadow>> = std::sync::Mutex::new(None);
++
++    fn start_shadow(w: &device::Device) {
++        unsafe {
++            let shadow = Box::into_raw(Box::new(std::mem::MaybeUninit::<device::Device>::uninit())) as *mut device::Device;
++            std::ptr::copy_nonoverlapping(w as *const device::Device, shadow, 1);
++            std::ptr::write(&mut (*shadow).rdram.mem, w.rdram.mem.clone());
++            std::ptr::write(&mut (*shadow).rsp.task, super::Task { on: true, ..Default::default() });
++            *SHADOW.lock().unwrap() = Some(Shadow { device: shadow, previous: None, done: false });
++        }
++    }
++
++    extern "C" fn trace(context: *mut std::ffi::c_void, pc: u32, instr: u32) {
++        let mut guard = SHADOW.lock().unwrap();
++        let Some(sh) = guard.as_mut() else { return };
++        if sh.done {
++            return;
++        }
++        let w = unsafe { &*(context as *const device::Device) };
++        let d = unsafe { &mut *sh.device };
++        if let Some((ppc, pinstr)) = sh.previous {
++            d.rsp.cpu.sync_point = true;
++            device::rsp_cpu::run(d);
++            let (a, b) = (&d.rsp.cpu, &w.rsp.cpu);
++            let mut diffs = Vec::new();
++            for i in 1..32 {
++                if a.gpr[i] != b.gpr[i] {
++                    diffs.push(format!("r{i} interpreter {:#x} recompiler {:#x}", a.gpr[i], b.gpr[i]));
++                }
++                if lanes(&a.vpr[i]) != lanes(&b.vpr[i]) {
++                    diffs.push(format!("v{i} interpreter {:x?} recompiler {:x?}", lanes(&a.vpr[i]), lanes(&b.vpr[i])));
++                }
++            }
++            if lanes(&a.vpr[0]) != lanes(&b.vpr[0]) {
++                diffs.push(format!("v0 interpreter {:x?} recompiler {:x?}", lanes(&a.vpr[0]), lanes(&b.vpr[0])));
++            }
++            for (name, x, y) in [
++                ("accl", &a.accl, &b.accl), ("accm", &a.accm, &b.accm), ("acch", &a.acch, &b.acch),
++                ("vcol", &a.vcol, &b.vcol), ("vcoh", &a.vcoh, &b.vcoh), ("vccl", &a.vccl, &b.vccl),
++                ("vcch", &a.vcch, &b.vcch), ("vce", &a.vce, &b.vce),
++            ] {
++                if lanes(x) != lanes(y) {
++                    diffs.push(format!("{name} interpreter {:x?} recompiler {:x?}", lanes(x), lanes(y)));
++                }
++            }
++            if (a.divin, a.divout, a.divdp) != (b.divin, b.divout, b.divdp) {
++                diffs.push(format!("div interpreter {:?} recompiler {:?}", (a.divin, a.divout, a.divdp), (b.divin, b.divout, b.divdp)));
++            }
++            if d.rsp.mem[..0x1000] != w.rsp.mem[..0x1000] {
++                let i = (0..0x1000).find(|&i| d.rsp.mem[i] != w.rsp.mem[i]).unwrap();
++                diffs.push(format!("DMEM {i:#x} interpreter {:02x} recompiler {:02x}", d.rsp.mem[i], w.rsp.mem[i]));
++            }
++            if d.rsp.regs2[device::rsp_interface::SP_PC_REG] & 0xFFC != pc & 0xFFC {
++                diffs.push(format!("next PC interpreter {:#x} recompiler {:#x}", d.rsp.regs2[0], pc));
++            }
++            if !diffs.is_empty() {
++                eprintln!("rsp-jit trace: after {ppc:#05x} {pinstr:08x}: {}", diffs.join("; "));
++                sh.done = true;
++            }
++        }
++        sh.previous = Some((pc, instr));
++    }
++
++    unsafe extern "C" {
++        fn psgopher_rsp_jit_task(task: *mut JitTask);
++        fn psgopher_rsp_jit_reset();
++    }
++
++    /// The recompiled code freed (no task may be running)
++    pub fn reset() {
++        unsafe { psgopher_rsp_jit_reset() }
++    }
++
++    extern "C" fn rdp_list(context: *mut std::ffi::c_void, instructions: u64, dma_cycles: u64, words: *const u32, count: u32) {
++        let w = unsafe { &mut *(context as *mut device::Device) };
++        let words = unsafe { std::slice::from_raw_parts(words, count as usize) }.to_vec();
++        let at = w.rsp.task.cycles + instructions * 3 / 2 + dma_cycles;
++        w.rsp.task.lists.push(super::RdpList { at, words });
++    }
++
++    fn m(v: &mut std::arch::x86_64::__m128i) -> *mut u16 {
++        v as *mut _ as *mut u16
++    }
++
++    // PSGOPHER_RSP_JIT_VERIFY=1 (the lockstep harness): each task run by the interpreter first, then
++    // by the recompiler from the same state, and the two results compared
++    pub fn verifying() -> bool {
++        static VERIFY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        *VERIFY.get_or_init(|| std::env::var_os("PSGOPHER_RSP_JIT_VERIFY").is_some())
++    }
++
++    pub fn run_task(w: &mut device::Device) {
++        if !verifying() {
++            return run_task_jit(w);
++        }
++        static TASK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++        let task = TASK.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
++        let (rsp0, rdp0, rdram0) = (w.rsp.clone(), w.rdp.clone(), w.rdram.mem.clone());
++        super::run_task_interpreter(w);
++        let (rsp1, rdp1, rdram1) = (w.rsp.clone(), w.rdp.clone(), w.rdram.mem.clone());
++        w.rsp.clone_from(&rsp0);
++        w.rdp.clone_from(&rdp0);
++        w.rdram.mem.copy_from_slice(&rdram0);
++        let traced = std::env::var("PSGOPHER_RSP_JIT_TRACE_TASK").ok().and_then(|v| v.parse::<u64>().ok()) == Some(task);
++        if traced {
++            start_shadow(w);
++        }
++        run_task_jit(w);
++        if traced {
++            eprintln!("rsp-jit trace: task {task} traced");
++            *SHADOW.lock().unwrap() = None;
++        }
++        compare(&rsp1, &rdp1, &rdram1, w);
++    }
++
++    fn lanes(v: &std::arch::x86_64::__m128i) -> [u16; 8] {
++        unsafe { std::mem::transmute(*v) }
++    }
++
++    fn compare(rsp: &device::rsp_interface::Rsp, _rdp: &device::rdp::Rdp, rdram: &[u8], w: &device::Device) {
++        static TASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++        static BAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++        static BACK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++        if w.rsp.task.bail {
++            BACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        }
++        let n = TASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
++        let (a, b) = (&rsp.cpu, &w.rsp.cpu);
++        let mut diffs: Vec<String> = Vec::new();
++        if w.rsp.task.bail {
++            diffs.push("handed back (not compared)".into());
++        } else {
++            for i in 0..32 {
++                if a.gpr[i] != b.gpr[i] {
++                    diffs.push(format!("r{i} {:#x} vs {:#x}", a.gpr[i], b.gpr[i]));
++                }
++                if lanes(&a.vpr[i]) != lanes(&b.vpr[i]) {
++                    diffs.push(format!("v{i} {:x?} vs {:x?}", lanes(&a.vpr[i]), lanes(&b.vpr[i])));
++                }
++            }
++            for (name, x, y) in [
++                ("accl", &a.accl, &b.accl), ("accm", &a.accm, &b.accm), ("acch", &a.acch, &b.acch),
++                ("vcol", &a.vcol, &b.vcol), ("vcoh", &a.vcoh, &b.vcoh), ("vccl", &a.vccl, &b.vccl),
++                ("vcch", &a.vcch, &b.vcch), ("vce", &a.vce, &b.vce),
++            ] {
++                if lanes(x) != lanes(y) {
++                    diffs.push(format!("{name} {:x?} vs {:x?}", lanes(x), lanes(y)));
++                }
++            }
++            if (a.divin, a.divout, a.divdp) != (b.divin, b.divout, b.divdp) {
++                diffs.push(format!("div {:?} vs {:?}", (a.divin, a.divout, a.divdp), (b.divin, b.divout, b.divdp)));
++            }
++            if a.broken != b.broken {
++                diffs.push(format!("broken {} vs {}", a.broken, b.broken));
++            }
++            if rsp.regs2[0] != w.rsp.regs2[0] {
++                diffs.push(format!("pc {:#x} vs {:#x}", rsp.regs2[0], w.rsp.regs2[0]));
++            }
++            if rsp.mem[..0x1000] != w.rsp.mem[..0x1000] {
++                let i = (0..0x1000).find(|&i| rsp.mem[i] != w.rsp.mem[i]).unwrap();
++                diffs.push(format!("DMEM from {i:#x}"));
++            }
++            if rsp.mem[0x1000..] != w.rsp.mem[0x1000..] {
++                diffs.push("IMEM".into());
++            }
++            // (the DMA registers' final values differ by design: ParaLLEl-RSP's and Gopher64's DMAs leave them differently)
++            if rsp.regs[device::rsp_interface::SP_STATUS_REG] != w.rsp.regs[device::rsp_interface::SP_STATUS_REG] {
++                diffs.push(format!("SP_STATUS {:#x} vs {:#x}", rsp.regs[4], w.rsp.regs[4]));
++            }
++            if rdram != &w.rdram.mem[..] {
++                let i = (0..rdram.len()).find(|&i| rdram[i] != w.rdram.mem[i]).unwrap();
++                diffs.push(format!("RDRAM from {i:#x}"));
++            }
++            let words = |l: &Vec<super::RdpList>| l.iter().map(|x| x.words.clone()).collect::<Vec<_>>();
++            if words(&rsp.task.lists) != words(&w.rsp.task.lists) {
++                diffs.push(format!("command lists ({} vs {})", rsp.task.lists.len(), w.rsp.task.lists.len()));
++            }
++        }
++        if !diffs.is_empty() && !w.rsp.task.bail {
++            let bad = BAD.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
++            if bad <= 20 {
++                eprintln!("rsp-jit verify: task {n}: {}", diffs.join("; "));
++            }
++        }
++        if n % 500 == 0 {
++            eprintln!(
++                "rsp-jit verify: {n} tasks, {} differing, {} handed back to the interpreter",
++                BAD.load(std::sync::atomic::Ordering::Relaxed),
++                BACK.load(std::sync::atomic::Ordering::Relaxed)
++            );
++        }
++    }
++
++    pub fn run_task_jit(w: &mut device::Device) {
++        let imem_before: Vec<u8> = w.rsp.mem[0x1000..0x2000].to_vec();
++        let wp = w as *mut device::Device as *mut std::ffi::c_void;
++        let c = &mut w.rsp.cpu;
++        let mut t = JitTask {
++            sp_regs: w.rsp.regs.as_mut_ptr(),
++            dpc_regs: w.rdp.regs_dpc.as_mut_ptr(),
++            mem: w.rsp.mem.as_mut_ptr(),
++            rdram: w.rdram.mem.as_mut_ptr(),
++            rdram_size: w.rdram.mem.len() as u32,
++            gpr: c.gpr.as_mut_ptr(),
++            vpr: c.vpr.as_mut_ptr() as *mut u16,
++            accl: m(&mut c.accl),
++            accm: m(&mut c.accm),
++            acch: m(&mut c.acch),
++            vcol: m(&mut c.vcol),
++            vcoh: m(&mut c.vcoh),
++            vccl: m(&mut c.vccl),
++            vcch: m(&mut c.vcch),
++            vce: m(&mut c.vce),
++            divin: &mut c.divin,
++            divout: &mut c.divout,
++            divdp: &mut c.divdp as *mut bool as *mut u8,
++            pc: w.rsp.regs2[device::rsp_interface::SP_PC_REG],
++            instructions: 0,
++            dma_cycles: 0,
++            broken: 0,
++            intr_set: 0,
++            handed_back: 0,
++            delay_slot: 0,
++            branch_target: 0,
++            context: wp,
++            rdp_list,
++            trace: if SHADOW.lock().unwrap().is_some() { Some(trace) } else { None },
++        };
++        unsafe { psgopher_rsp_jit_task(&mut t) };
++        w.rsp.task.cycles += t.instructions * 3 / 2 + t.dma_cycles;
++        w.rsp.regs2[device::rsp_interface::SP_PC_REG] = t.pc;
++        w.rsp.cpu.branch_state.state = device::cpu::State::Step;
++        if t.broken != 0 {
++            w.rsp.cpu.broken = true;
++        }
++        if t.intr_set != 0 {
++            (w.rsp.task.intr_set, w.rsp.task.intr_clear) = (true, false);
++        }
++        if t.handed_back != 0 {
++            // (the rest in Gopher64's bursts, from where the recompiled code stopped)
++            w.rsp.task.bail = true;
++            if t.delay_slot != 0 {
++                w.rsp.cpu.branch_state.state = device::cpu::State::DelaySlotTaken;
++                w.rsp.cpu.branch_state.pc = t.branch_target;
++            }
++        }
++        // the interpreter's decoded IMEM, where the task's DMAs changed it
++        if w.rsp.mem[0x1000..0x2000] != imem_before[..] {
++            for i in 0..0x400 {
++                let word = u32::from_be_bytes(w.rsp.mem[0x1000 + 4 * i..0x1004 + 4 * i].try_into().unwrap());
++                w.rsp.cpu.instructions[i] = device::rsp_cpu::decode_opcode(w, word);
++            }
++        }
++    }
 +}
 diff --git a/src/device/rsp_su_instructions.rs b/src/device/rsp_su_instructions.rs
 index c8689f1..b4050e1 100644

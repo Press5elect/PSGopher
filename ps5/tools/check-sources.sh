@@ -23,6 +23,8 @@ head_of() { git ls-remote "$1" "${2:-HEAD}" 2>/dev/null | head -1 | cut -f1; }
 
 check gopher64 "$(sed -n 's/^revision=//p' "$root/ps5/tools/fetch-gopher64.sh")" \
     "$(head_of https://github.com/gopher64/gopher64.git refs/heads/main)$(head_of https://github.com/gopher64/gopher64.git refs/heads/master)"
+check parallel-rsp "$(sed -n 's/^revision=//p' "$root/ps5/tools/fetch-parallel-rsp.sh")" \
+    "$(head_of https://github.com/Themaister/parallel-rsp.git)"
 check PS5_PayloadSDK "$(sed -n 's/^sdk_revision=\([0-9a-f]*\).*/\1/p' "$root/ps5/tools/setup-sdk.sh")" \
     "$(head_of https://github.com/mihawk-99/PS5_PayloadSDK.git)"
 check PS5_Vulkan "$(git -C "$vulkan" rev-parse HEAD 2>/dev/null)" "$(head_of https://github.com/mihawk-99/PS5_Vulkan.git)"

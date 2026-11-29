@@ -50,6 +50,10 @@ The following components hold PSGopher's own PS5 work, written for Press5elect:
   library) and **game folders** (`ps5/host/library.*`, the chooser in `frontend.cpp`).
 - **The 64DD in Gopher64**: its port from ares into Gopher64's Rust and its wiring into Gopher64's
   memory map, PI, PIF, events and save states (in the patch; ares' part is credited below).
+- **The RSP on a second core and its Recompiler mode**: the parallel worker (`src/device/rsp_parallel.rs`
+  in the patch), the glue that runs ParaLLEl-RSP inside Gopher64's RSP and its changes to ParaLLEl-RSP
+  (`ps5/patches/parallel-rsp/ps5.patch`: Gopher64's DMA rules, the instruction count, the console's code
+  memory, the trace build); ParaLLEl-RSP and GNU Lightning themselves are credited in `NOTICE`.
 - **The settings' words and their check** (`ps5/tools/settings-words.*`).
 - **Builds and packaging**: the build, the source check, the PGO tooling, the release ZIP and the
   home-screen pictures (`ps5/tools/`).

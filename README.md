@@ -46,7 +46,7 @@ not included: choose your 4 MB dump of it in BENCH > Emulation > 64DD IPL (✕),
   final filter, the video interface's smoothing, anti-aliasing and filters, gamma dither, deinterlacing,
   native-resolution texture rectangles, crop overscan, VSync, shader compiles, the graphics driver's thread, the thread layout), Screen & Sound (CRT shader, widescreen, integer scaling,
   the audio buffer: 33 to 133 ms, 67 by default), TV Output (59.94 Hz, 119.88 Hz or variable refresh;
-  HDR10 and its brightness), Emulation (overclock and its speed, Expansion Pak: Auto, On or Off, RDP, CPU and VI timing, the RSP on a second core, the idle thread, the 64DD IPL, rewind), Controllers
+  HDR10 and its brightness), Emulation (overclock and its speed, Expansion Pak: Auto, On or Off, RDP, CPU and VI timing, the RSP on a second core or recompiled, the idle thread, the 64DD IPL, rewind), Controllers
   (each port: enabled, which DualSense, its input profile, its pak: Controller Pak, Rumble Pak or
   none, its Transfer Pak with the Game Boy ROM and save; the quick menu's Swap pak changes player 1's), Profiles (every N64 button's DualSense control: ✕ then press it; the deadzone),
   Hotkeys and Console (network shares, the sandbox, game folders, searching again, fast writes,

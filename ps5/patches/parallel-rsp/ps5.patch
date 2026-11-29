@@ -1,0 +1,629 @@
+diff --git a/jit_allocator.cpp b/jit_allocator.cpp
+index 5100e60..caa891d 100644
+--- a/jit_allocator.cpp
++++ b/jit_allocator.cpp
+@@ -9,6 +9,11 @@
+ #include <algorithm>
+ 
+ #include "jit_allocator.hpp"
++#ifdef PSGOPHER_PS5
++// PSGopher: the PS5's executable memory is direct memory the platform layer maps read-write-execute
++// (ps5platform/exec.h; execute asked of plain mmap is refused), placed near the title's code
++#include <ps5platform/exec.h>
++#endif
+ 
+ namespace RSP
+ {
+@@ -22,10 +27,19 @@ static constexpr bool huge_va = std::numeric_limits<size_t>::max() > 0x100000000
+ // On 64-bit systems, we will never allocate more than one block, this is important since we must ensure that
+ // relative jumps are reachable in 32-bits.
+ // We won't actually allocate 1 GB on 64-bit, but just reserve VA space for it, which we have basically an infinite amount of.
++#ifdef PSGOPHER_PS5
++// committed when mapped, so sized for what an RSP microcode compiles to; each block lies within
++// 2 GiB of the title's code (its anchor), so a second one is reachable as the first is
++static constexpr size_t block_size = 32 * 1024 * 1024;
++#else
+ static constexpr size_t block_size = huge_va ? (1024 * 1024 * 1024) : (2 * 1024 * 1024);
++#endif
+ Allocator::~Allocator()
+ {
+-#ifdef _WIN32
++#if defined(PSGOPHER_PS5)
++	for (auto &block : blocks)
++		ps5_exec_release(block.code);
++#elif defined(_WIN32)
+ 	for (auto &block : blocks)
+ 		VirtualFree(block.code, 0, MEM_RELEASE);
+ #else
+@@ -46,7 +60,10 @@ static size_t align_page(size_t offset)
+ 
+ static bool commit_read_write(void *ptr, size_t size)
+ {
+-#ifdef _WIN32
++#if defined(PSGOPHER_PS5)
++	(void)ptr, (void)size;
++	return true; // (read-write-execute from the start)
++#elif defined(_WIN32)
+ 	return VirtualAlloc(ptr, size, MEM_COMMIT, PAGE_READWRITE) == ptr;
+ #else
+ 	return mprotect(ptr, size, PROT_READ | PROT_WRITE) == 0;
+@@ -55,7 +72,10 @@ static bool commit_read_write(void *ptr, size_t size)
+ 
+ static bool commit_execute(void *ptr, size_t size)
+ {
+-#ifdef _WIN32
++#if defined(PSGOPHER_PS5)
++	(void)ptr, (void)size;
++	return true;
++#elif defined(_WIN32)
+ 	DWORD old_protect;
+ 	return VirtualProtect(ptr, align_page(size), PAGE_EXECUTE, &old_protect) != 0;
+ #else
+@@ -84,8 +104,10 @@ void *Allocator::allocate_code(size_t size)
+ 
+ 	if (!block)
+ 	{
++#ifndef PSGOPHER_PS5
+ 		if (huge_va)
+ 			abort();
++#endif
+ 		blocks.push_back(reserve_block(std::max(size, block_size)));
+ 		block = &blocks.back();
+ 	}
+@@ -104,7 +126,11 @@ void *Allocator::allocate_code(size_t size)
+ Allocator::Block Allocator::reserve_block(size_t size)
+ {
+ 	Block block;
+-#ifdef _WIN32
++#if defined(PSGOPHER_PS5)
++	block.code = static_cast<uint8_t *>(ps5_exec_allocate(size, reinterpret_cast<uintptr_t>(&Allocator::commit_code)));
++	block.size = block.code ? size : 0;
++	return block;
++#elif defined(_WIN32)
+ 	block.code = static_cast<uint8_t *>(VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_READWRITE));
+ 	block.size = size;
+ 	return block;
+diff --git a/psgopher_rsp.h b/psgopher_rsp.h
+new file mode 100644
+index 0000000..5cb31b9
+--- /dev/null
++++ b/psgopher_rsp.h
+@@ -0,0 +1,26 @@
++// PSGopher: ParaLLEl-RSP inside Gopher64's RSP (its Recompiler mode). The hooks its COP0 calls under
++// PSGOPHER_INTEGRATION, defined by psgopher_rsp_jit.cpp.
++// SPDX-License-Identifier: MIT
++#ifndef PSGOPHER_RSP_H
++#define PSGOPHER_RSP_H
++#include <stdint.h>
++
++namespace RSP
++{
++struct CPUState;
++}
++
++extern "C"
++{
++	// A DMA before it touches RDRAM: Gopher64's wait for the RDP's pending work on the range, and the
++	// DMA's time added to the task's (rows of length bytes, count of them, dram_length in all).
++	void psgopher_rsp_jit_dma(uint32_t dram_addr, uint32_t dram_length, int to_rdram, uint32_t count, uint32_t length);
++	// CMD_END written: the command list from CMD_CURRENT to CMD_END, handed to PSGopher.
++	void psgopher_rsp_jit_rdp(RSP::CPUState *rsp);
++	// An SP_STATUS read into rt: nonzero once the task looks like it waits on the CPU (it is then
++	// handed back to Gopher64's interpreter).
++	int psgopher_rsp_jit_status_read(RSP::CPUState *rsp, unsigned rt);
++	// The trace build (PSGOPHER_RSP_TRACE): before each instruction, with the registers written back.
++	void psgopher_rsp_jit_trace(const RSP::CPUState *rsp, unsigned pc, unsigned instr);
++}
++#endif
+diff --git a/psgopher_rsp_jit.cpp b/psgopher_rsp_jit.cpp
+new file mode 100644
+index 0000000..42cabc9
+--- /dev/null
++++ b/psgopher_rsp_jit.cpp
+@@ -0,0 +1,280 @@
++// PSGopher: ParaLLEl-RSP as Gopher64's RSP recompiler (BENCH > Emulation > RSP, Recompiler; off by
++// default). Gopher64's rsp_parallel.rs runs each RSP task on a worker thread; in this mode the
++// worker hands the task here: the RSP's state is converted from Gopher64's layout, the task runs in
++// ParaLLEl-RSP's recompiled code until it breaks or halts, and the state goes back.
++//
++// Gopher64 keeps a vector register byte-reversed (element e in 16-bit lane 7 - e), the flags as
++// halves (VCO/VCC high and low, VCE), DMEM and IMEM as big-endian bytes; ParaLLEl-RSP keeps elements
++// in order, a flag register as 16 lanes (high half 0-7, low half 8-15), DMEM and IMEM as native
++// words. The SP and DPC registers are Gopher64's own arrays, used in place.
++//
++// SPDX-License-Identifier: MIT
++#include "psgopher_rsp.h"
++#include "rsp_jit.hpp"
++
++#include <string.h>
++
++// parallel-rdp's (Gopher64's interface.cpp); none in the lockstep harness, which has no RDP
++extern "C" void rdp_check_rdram_worker(uint32_t address, uint32_t length, bool write) __attribute__((weak));
++
++struct PsgopherRspJitTask
++{
++	// Gopher64's (the worker's copy), used or converted in place
++	uint32_t *sp_regs;  // 8: SP_MEM_ADDR .. SP_SEMAPHORE
++	uint32_t *dpc_regs; // 8: DPC_START .. DPC_TMEM
++	uint8_t *mem;       // DMEM and IMEM, 0x2000 big-endian bytes
++	uint8_t *rdram;
++	uint32_t rdram_size;
++	uint32_t *gpr;      // 32
++	uint16_t *vpr;      // 32 x 8 lanes
++	uint16_t *accl, *accm, *acch;
++	uint16_t *vcol, *vcoh, *vccl, *vcch, *vce;
++	int16_t *divin, *divout;
++	uint8_t *divdp;
++	uint32_t pc;
++	// results
++	uint64_t instructions;
++	uint64_t dma_cycles;
++	int32_t broken, intr_set, handed_back, delay_slot;
++	uint32_t branch_target;
++	// a command list the task started: words as parallel-rdp takes them, and when
++	void *context;
++	void (*rdp_list)(void *context, uint64_t instructions, uint64_t dma_cycles, const uint32_t *words, uint32_t count);
++	// the trace build's: before each instruction, the state so far in Gopher64's layout (null: no trace)
++	void (*trace)(void *context, uint32_t pc, uint32_t instr);
++};
++
++namespace
++{
++RSP::JIT::CPU *g_cpu;
++// DMEM then IMEM, as the RSP's memory and Mupen64Plus lay them out (ParaLLEl-RSP's unaligned scalar
++// access near DMEM's end reaches a few bytes past it), and room after
++struct alignas(64) RspMemory
++{
++	uint32_t dmem[1024];
++	uint32_t imem[1024];
++	uint32_t pad[16];
++};
++RspMemory g_mem;
++uint32_t *const g_dmem = g_mem.dmem;
++uint32_t *const g_imem = g_mem.imem;
++uint32_t g_irq;
++PsgopherRspJitTask *g_task;
++uint32_t g_status_reads;
++// SP_STATUS reads in one task after which it is taken to wait on the CPU (cxd4's and
++// ParaLLEl-RSP's own count)
++constexpr uint32_t kStatusReadLimit = 0x7fff;
++
++inline uint32_t be32(const uint8_t *p)
++{
++	return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
++}
++inline void put_be32(uint8_t *p, uint32_t v)
++{
++	p[0] = uint8_t(v >> 24), p[1] = uint8_t(v >> 16), p[2] = uint8_t(v >> 8), p[3] = uint8_t(v);
++}
++
++void flags_in(uint16_t *e, const uint16_t *hi, const uint16_t *lo)
++{
++	for (int i = 0; i < 8; i++)
++	{
++		e[i] = hi ? hi[7 - i] : 0;
++		e[8 + i] = lo[7 - i];
++	}
++}
++void flags_out(const uint16_t *e, uint16_t *hi, uint16_t *lo)
++{
++	for (int i = 0; i < 8; i++)
++	{
++		if (hi)
++			hi[7 - i] = e[i];
++		lo[7 - i] = e[8 + i];
++	}
++}
++
++// the RSP's state into Gopher64's layout (the task's end, and the trace build's every instruction)
++void state_out(PsgopherRspJitTask *t, const RSP::CPUState &s)
++{
++	for (int i = 1; i < 32; i++)
++		t->gpr[i] = s.sr[i];
++	t->gpr[0] = 0;
++	for (int r = 0; r < 32; r++)
++		for (int e = 0; e < 8; e++)
++			t->vpr[r * 8 + 7 - e] = s.cp2.regs[r].e[e];
++	for (int e = 0; e < 8; e++)
++	{
++		t->acch[7 - e] = s.cp2.acc.e[RSP::RSP_ACC_HI + e];
++		t->accm[7 - e] = s.cp2.acc.e[RSP::RSP_ACC_MD + e];
++		t->accl[7 - e] = s.cp2.acc.e[RSP::RSP_ACC_LO + e];
++	}
++	flags_out(s.cp2.flags[RSP::RSP_VCO].e, t->vcoh, t->vcol);
++	flags_out(s.cp2.flags[RSP::RSP_VCC].e, t->vcch, t->vccl);
++	flags_out(s.cp2.flags[RSP::RSP_VCE].e, nullptr, t->vce);
++	*t->divin = s.cp2.div_in;
++	*t->divout = s.cp2.div_out;
++	*t->divdp = uint8_t(s.cp2.dp_flag);
++	for (int i = 0; i < 1024; i++)
++	{
++		put_be32(t->mem + 4 * i, g_dmem[i]);
++		put_be32(t->mem + 0x1000 + 4 * i, g_imem[i]);
++	}
++}
++} // namespace
++
++extern "C"
++{
++	void psgopher_rsp_jit_dma(uint32_t dram_addr, uint32_t dram_length, int to_rdram, uint32_t count, uint32_t length)
++	{
++		if (rdp_check_rdram_worker)
++			rdp_check_rdram_worker(dram_addr, dram_length, to_rdram != 0);
++		// Gopher64's dma_cycles (rsp_interface.rs, after n64-systembench)
++		uint64_t row, min_row;
++		if (to_rdram)
++			row = uint64_t(length) * 217 / 1000, min_row = 15;
++		else
++			row = uint64_t(length) * 23 / 100, min_row = 22;
++		g_task->dma_cycles += 37 + row + uint64_t(count - 1) * (row > min_row ? row : min_row);
++	}
++
++	void psgopher_rsp_jit_rdp(RSP::CPUState *rsp)
++	{
++		PsgopherRspJitTask *t = g_task;
++		uint32_t *dpc = t->dpc_regs;
++		const uint32_t current = dpc[2] & 0x00fffff8u, end = dpc[1] & 0x00fffff8u;
++		if (end > current)
++		{
++			const uint32_t count = (end - current) / 4;
++			static uint32_t words[0x40000 / 4]; // (the worker's alone)
++			const bool xbus = dpc[3] & 1;
++			uint32_t n = 0;
++			for (uint32_t offset = current; offset < end && n + 2 <= sizeof(words) / 4; offset += 8)
++			{
++				if (xbus)
++				{
++					const uint32_t o = (offset & 0xff8) >> 2;
++					words[n++] = rsp->dmem[o];
++					words[n++] = rsp->dmem[o + 1];
++				}
++				else
++				{
++					const uint32_t o = offset & (t->rdram_size - 1) & ~7u;
++					memcpy(&words[n], t->rdram + o, 8);
++					n += 2;
++				}
++			}
++			(void)count;
++			t->rdp_list(t->context, rsp->psg_instructions, t->dma_cycles, words, n);
++		}
++		// consumed at once (the worker's view of the RDP, as Gopher64's worker_list)
++		dpc[0] = dpc[2] = dpc[1];
++	}
++
++	void psgopher_rsp_jit_trace(const RSP::CPUState *rsp, unsigned pc, unsigned instr)
++	{
++		if (g_task && g_task->trace)
++		{
++			state_out(g_task, *rsp);
++			g_task->trace(g_task->context, pc, instr);
++		}
++	}
++
++	int psgopher_rsp_jit_status_read(RSP::CPUState *, unsigned)
++	{
++		if (++g_status_reads < kStatusReadLimit)
++			return 0;
++		g_task->handed_back = 1;
++		return 1;
++	}
++
++	// The recompiled code freed (a game's start; the unit test's thousands of programs): ParaLLEl-RSP
++	// keeps every block it compiles, which a game's few microcodes never fill
++	void psgopher_rsp_jit_reset(void)
++	{
++		delete g_cpu;
++		g_cpu = nullptr;
++	}
++
++	// One task, from Gopher64's state at its PC to a break, a halt or a hand-back.
++	void psgopher_rsp_jit_task(PsgopherRspJitTask *t)
++	{
++		if (!g_cpu)
++			g_cpu = new RSP::JIT::CPU();
++		RSP::JIT::CPU &cpu = *g_cpu;
++		RSP::CPUState &s = cpu.get_state();
++		g_task = t;
++		g_status_reads = 0;
++		g_irq = 0;
++		t->instructions = t->dma_cycles = 0;
++		t->broken = t->intr_set = t->handed_back = t->delay_slot = 0;
++
++		for (int i = 0; i < 1024; i++)
++		{
++			g_dmem[i] = be32(t->mem + 4 * i);
++			g_imem[i] = be32(t->mem + 0x1000 + 4 * i);
++		}
++		cpu.set_dmem(g_dmem);
++		cpu.set_imem(g_imem);
++		cpu.set_rdram(reinterpret_cast<uint32_t *>(t->rdram));
++		cpu.invalidate_imem();
++		for (int i = 0; i < 8; i++)
++		{
++			s.cp0.cr[i] = &t->sp_regs[i];
++			s.cp0.cr[8 + i] = &t->dpc_regs[i];
++		}
++		s.cp0.irq = &g_irq;
++		s.psg_rdram_mask = (t->rdram_size - 1) & ~3u;
++		s.psg_instructions = 0;
++
++		s.sr[0] = 0;
++		for (int i = 1; i < 32; i++)
++			s.sr[i] = t->gpr[i];
++		for (int r = 0; r < 32; r++)
++			for (int e = 0; e < 8; e++)
++				s.cp2.regs[r].e[e] = t->vpr[r * 8 + 7 - e];
++		for (int e = 0; e < 8; e++)
++		{
++			s.cp2.acc.e[RSP::RSP_ACC_HI + e] = t->acch[7 - e];
++			s.cp2.acc.e[RSP::RSP_ACC_MD + e] = t->accm[7 - e];
++			s.cp2.acc.e[RSP::RSP_ACC_LO + e] = t->accl[7 - e];
++		}
++		flags_in(s.cp2.flags[RSP::RSP_VCO].e, t->vcoh, t->vcol);
++		flags_in(s.cp2.flags[RSP::RSP_VCC].e, t->vcch, t->vccl);
++		flags_in(s.cp2.flags[RSP::RSP_VCE].e, nullptr, t->vce);
++		s.cp2.div_in = *t->divin;
++		s.cp2.div_out = *t->divout;
++		s.cp2.dp_flag = *t->divdp;
++		s.pc = t->pc & 0xffc;
++		s.has_delay_slot = 0;
++
++		const uint32_t halt = 1, broke = 2, intr_break = 0x40;
++		uint32_t *status = &t->sp_regs[4];
++		while (!(*status & halt))
++		{
++			const RSP::ReturnMode mode = cpu.run();
++			if (mode == RSP::MODE_BREAK)
++			{
++				// Gopher64 sets HALT and BROKE, and raises the break's interrupt, at the task's end
++				// (rsp_event): what ParaLLEl-RSP did at once is taken back
++				*status &= ~(halt | broke);
++				if (*status & intr_break)
++					g_irq &= ~1u;
++				t->broken = 1;
++				break;
++			}
++			if (g_irq & 1)
++			{
++				t->intr_set = 1;
++				g_irq &= ~1u;
++			}
++			if (t->handed_back)
++				break;
++		}
++
++		state_out(t, s);
++		t->pc = s.pc & 0xffc;
++		t->delay_slot = s.has_delay_slot != 0;
++		t->branch_target = s.branch_target & 0xffc;
++		t->instructions = s.psg_instructions;
++		g_task = nullptr;
++	}
++}
+diff --git a/rsp/cp0.cpp b/rsp/cp0.cpp
+index 6647d58..039462c 100644
+--- a/rsp/cp0.cpp
++++ b/rsp/cp0.cpp
+@@ -1,6 +1,8 @@
+ #include "../state.hpp"
+ 
+-#ifdef PARALLEL_INTEGRATION
++#if defined(PSGOPHER_INTEGRATION)
++#include "../psgopher_rsp.h"
++#elif defined(PARALLEL_INTEGRATION)
+ #include "../rsp_1.1.h"
+ #include "m64p_plugin.h"
+ namespace RSP
+@@ -13,6 +15,13 @@ extern int SP_STATUS_TIMEOUT;
+ 
+ using namespace RSP;
+ 
++// the RDRAM a DMA reaches: 8 MiB, or PSGopher's actual size (4 MiB without the Expansion Pak)
++#ifdef PSGOPHER_INTEGRATION
++#define RSP_RDRAM_MASK(rsp) ((rsp)->psg_rdram_mask)
++#else
++#define RSP_RDRAM_MASK(rsp) 0x7FFFFCu
++#endif
++
+ extern "C"
+ {
+ 
+@@ -27,6 +36,11 @@ extern "C"
+ 		if (rt)
+ 			rsp->sr[rt] = res;
+ 
++#ifdef PSGOPHER_INTEGRATION
++		if (rd == CP0_REGISTER_SP_STATUS && psgopher_rsp_jit_status_read(rsp, rt))
++			return MODE_CHECK_FLAGS;
++#endif
++
+ #ifdef PARALLEL_INTEGRATION
+ 		if (rd == CP0_REGISTER_SP_STATUS)
+ 		{
+@@ -105,7 +119,60 @@ extern "C"
+ 		return ((*rsp->cp0.irq & 1) || (status & SP_STATUS_HALT)) ? MODE_CHECK_FLAGS : MODE_CONTINUE;
+ 	}
+ 
+-#ifdef PARALLEL_INTEGRATION
++#if defined(PSGOPHER_INTEGRATION)
++	// PSGopher: the DMAs as Gopher64's do_dma does them (rsp_interface.rs), so that the recompiled task
++	// and the interpreter's leave the same memory: the RSP's address and the skip 8-byte aligned (the
++	// hardware ignores their low bits), a row wrapping within DMEM or IMEM, RDRAM out of range read
++	// as zero and not written, both length registers 0xff8 after
++	static int psgopher_dma(RSP::CPUState *rsp, bool to_rdram)
++	{
++		const uint32_t l = *rsp->cp0.cr[to_rdram ? CP0_REGISTER_DMA_WRITE_LENGTH : CP0_REGISTER_DMA_READ_LENGTH];
++		const uint32_t length = ((l & 0xfff) | 7) + 1;
++		const uint32_t count = ((l >> 12) & 0xff) + 1;
++		const uint32_t skip = (l >> 20) & 0xff8;
++		const uint32_t memaddr = *rsp->cp0.cr[CP0_REGISTER_DMA_CACHE];
++		uint32_t mem_addr = memaddr & 0xff8;
++		uint32_t dram_addr = *rsp->cp0.cr[CP0_REGISTER_DMA_DRAM] & 0xfffff8;
++		const bool imem = memaddr & 0x1000;
++		uint32_t *bank = imem ? rsp->imem : rsp->dmem;
++		const uint32_t rdram_end = rsp->psg_rdram_mask + 4;
++		psgopher_rsp_jit_dma(dram_addr, count * (length + skip) - skip, to_rdram, count, length);
++		for (uint32_t j = 0; j < count; j++)
++		{
++			for (uint32_t i = 0; i < length; i += 4)
++			{
++				const uint32_t m = (mem_addr & 0xfff) >> 2;
++				if (to_rdram)
++				{
++					if (dram_addr + 4 <= rdram_end)
++						rsp->rdram[dram_addr >> 2] = bank[m];
++				}
++				else
++				{
++					bank[m] = dram_addr + 4 <= rdram_end ? rsp->rdram[dram_addr >> 2] : 0;
++					if (imem)
++						rsp->dirty_blocks |= (0x3 << ((m << 2) / CODE_BLOCK_SIZE)) >> 1;
++				}
++				mem_addr += 4;
++				dram_addr += 4;
++			}
++			dram_addr += skip;
++		}
++		*rsp->cp0.cr[CP0_REGISTER_DMA_CACHE] = (mem_addr & 0xfff) + (memaddr & 0x1000);
++		*rsp->cp0.cr[CP0_REGISTER_DMA_DRAM] = dram_addr;
++		*rsp->cp0.cr[CP0_REGISTER_DMA_READ_LENGTH] = 0xff8;
++		*rsp->cp0.cr[CP0_REGISTER_DMA_WRITE_LENGTH] = 0xff8;
++		return rsp->dirty_blocks ? MODE_CHECK_FLAGS : MODE_CONTINUE;
++	}
++	static int rsp_dma_read(RSP::CPUState *rsp)
++	{
++		return psgopher_dma(rsp, false);
++	}
++	static void rsp_dma_write(RSP::CPUState *rsp)
++	{
++		psgopher_dma(rsp, true);
++	}
++#elif defined(PARALLEL_INTEGRATION)
+ 	static int rsp_dma_read(RSP::CPUState *rsp)
+ 	{
+ 		uint32_t length_reg = *rsp->cp0.cr[CP0_REGISTER_DMA_READ_LENGTH];
+@@ -136,7 +203,7 @@ extern "C"
+ 			unsigned j = 0;
+ 			do
+ 			{
+-				uint32_t source_addr = (source + j) & 0x7FFFFC;
++				uint32_t source_addr = (source + j) & RSP_RDRAM_MASK(rsp);
+ 				uint32_t dest_addr = (dest + j) & 0x1FFC;
+ 				uint32_t word = rsp->rdram[source_addr >> 2];
+ 
+@@ -200,7 +267,7 @@ extern "C"
+ 			do
+ 			{
+ 				uint32_t source_addr = (source + j) & 0x1FFC;
+-				uint32_t dest_addr = (dest + j) & 0x7FFFFC;
++				uint32_t dest_addr = (dest + j) & RSP_RDRAM_MASK(rsp);
+ 
+ 				rsp->rdram[dest_addr >> 2] =
+ 				    (source_addr & 0x1000) ? rsp->imem[(source_addr & 0xfff) >> 2] : rsp->dmem[source_addr >> 2];
+@@ -237,7 +304,7 @@ extern "C"
+ 
+ 		case CP0_REGISTER_DMA_READ_LENGTH:
+ 			*rsp->cp0.cr[CP0_REGISTER_DMA_READ_LENGTH] = val;
+-#ifdef PARALLEL_INTEGRATION
++#if defined(PARALLEL_INTEGRATION) || defined(PSGOPHER_INTEGRATION)
+ 			return rsp_dma_read(rsp);
+ #else
+ 			return MODE_DMA_READ;
+@@ -245,7 +312,7 @@ extern "C"
+ 
+ 		case CP0_REGISTER_DMA_WRITE_LENGTH:
+ 			*rsp->cp0.cr[CP0_REGISTER_DMA_WRITE_LENGTH] = val;
+-#ifdef PARALLEL_INTEGRATION
++#if defined(PARALLEL_INTEGRATION) || defined(PSGOPHER_INTEGRATION)
+ 			rsp_dma_write(rsp);
+ #endif
+ 			break;
+@@ -272,7 +339,9 @@ extern "C"
+ #endif
+ 			*rsp->cp0.cr[CP0_REGISTER_CMD_END] = val & 0xfffffff8u;
+ 
+-#ifdef PARALLEL_INTEGRATION
++#if defined(PSGOPHER_INTEGRATION)
++			psgopher_rsp_jit_rdp(rsp);
++#elif defined(PARALLEL_INTEGRATION)
+ 			RSP::rsp.ProcessRdpList();
+ #endif
+ 			break;
+diff --git a/rsp_jit.cpp b/rsp_jit.cpp
+index 2052404..0c07e96 100644
+--- a/rsp_jit.cpp
++++ b/rsp_jit.cpp
+@@ -1,11 +1,18 @@
+ #include "rsp_jit.hpp"
+ #include "rsp_disasm.hpp"
++#ifdef PSGOPHER_INTEGRATION
++#include "psgopher_rsp.h"
++#endif
+ #include <utility>
+ #include <assert.h>
+ 
+ using namespace std;
+ 
+ //#define TRACE
++// PSGopher: the lockstep harness's trace build (instruction by instruction against Gopher64's interpreter)
++#ifdef PSGOPHER_RSP_TRACE
++#define TRACE
++#endif
+ //#define TRACE_ENTER
+ //#define TRACE_DISASM
+ 
+@@ -293,6 +300,10 @@ extern "C"
+ #ifdef TRACE
+ 	static void rsp_report_pc(const CPUState *state, jit_uword_t pc, jit_uword_t instr)
+ 	{
++#ifdef PSGOPHER_INTEGRATION
++		psgopher_rsp_jit_trace(state, unsigned(pc), unsigned(instr));
++		return;
++#endif
+ 		auto disasm = disassemble(pc, instr);
+ 		disasm += " (" + std::to_string(hash_registers(state)) + ") (" + std::to_string(hash_dmem(state)) + ")";
+ 		puts(disasm.c_str());
+@@ -852,6 +863,16 @@ void CPU::jit_instruction(jit_state_t *_jit, uint32_t pc, uint32_t instr,
+                           InstructionInfo &info, const InstructionInfo &last_info,
+                           bool first_instruction, bool next_instruction_is_branch_target)
+ {
++#ifdef PSGOPHER_INTEGRATION
++	// PSGopher: one more instruction run (a scratch register: never written back to sr[])
++	{
++		unsigned count_reg = regs.modify_mips_register(_jit, RegisterCache::SCRATCH_REGISTER0);
++		jit_ldxi_l(count_reg, JIT_REGISTER_STATE, offsetof(CPUState, psg_instructions));
++		jit_addi(count_reg, count_reg, 1);
++		jit_stxi_l(offsetof(CPUState, psg_instructions), JIT_REGISTER_STATE, count_reg);
++		regs.unlock_mips_register(RegisterCache::SCRATCH_REGISTER0);
++	}
++#endif
+ #ifdef TRACE
+ 	regs.flush_register_window(_jit);
+ 	jit_begin_call(_jit);
+@@ -1929,7 +1950,7 @@ ReturnMode CPU::run()
+ 			*state.cp0.cr[CP0_REGISTER_SP_STATUS] |= SP_STATUS_BROKE | SP_STATUS_HALT;
+ 			if (*state.cp0.cr[CP0_REGISTER_SP_STATUS] & SP_STATUS_INTR_BREAK)
+ 				*state.cp0.irq |= 1;
+-#ifndef PARALLEL_INTEGRATION
++#if !defined(PARALLEL_INTEGRATION) && !defined(PSGOPHER_INTEGRATION)
+ 			print_registers();
+ #endif
+ 			return MODE_BREAK;
+diff --git a/state.hpp b/state.hpp
+index 3822c73..3377700 100644
+--- a/state.hpp
++++ b/state.hpp
+@@ -130,6 +130,12 @@ struct CPUState
+ 
+ 	CP2 cp2 = {};
+ 	CP0 cp0;
++#ifdef PSGOPHER_INTEGRATION
++	// PSGopher: the instructions the task ran (its length for Gopher64's timing)
++	uint64_t psg_instructions = 0;
++	// PSGopher: RDRAM's size less one, word-aligned (0x3FFFFC or 0x7FFFFC)
++	uint32_t psg_rdram_mask = 0x7FFFFC;
++#endif
+ };
+ 
+ enum ReturnMode
