@@ -7,7 +7,10 @@
 #
 #  1. The SPIR-V the title carries (ps5/framegen/ps5_compute_fx_spirv.inc) is what its sources make.
 #  2. ps5_compute_fx.cpp compiles as the title builds it (volk's pointers: PS5_COMPUTE_FX_VOLK).
-#  3. Crux2's computefx_test.cpp (frame generation on scenes whose every moment can be drawn, the
+#  3. glue_test.cpp: PSGopher's wiring (psgopher_framegen.hpp) through parallel-rdp's Granite on
+#     lavapipe, as render_frame drives it (a game at 30 a second, at 1280x480 and the console's
+#     5120x1920 at 8x): pictures made, a moving square found halfway.
+#  4. Crux2's computefx_test.cpp (frame generation on scenes whose every moment can be drawn, the
 #     scene change detection, NIS) is built with the sanitizers and run on Mesa's lavapipe; the
 #     pictures it makes are left in <work folder>/out.
 # Without the tools or lavapipe it says what is missing and checks nothing.
@@ -35,3 +38,18 @@ fi
 c++ -std=c++20 -fno-exceptions -O2 -g -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined \
     -I"$rdp/vulkan-headers/include" "$here/computefx_test.cpp" "$fg/ps5_compute_fx.cpp" -o "$work/computefx_test" -l:libvulkan.so.1
 VK_ICD_FILENAMES=$icd VK_DRIVER_FILES=$icd ASAN_OPTIONS=detect_leaks=0 "$work/computefx_test" "$work/out"
+
+# PSGopher's wiring through Granite (the sources gopher64's build.rs builds)
+if [[ -f $rdp/volk/volk.c ]]; then
+    granite=$(grep -o '"parallel-rdp/parallel-rdp-standalone/\(vulkan\|util\)/[^"]*\.cpp"' "$root/vendor/gopher64/build.rs" | tr -d '"' |
+        sed "s|^|$root/vendor/gopher64/|")
+    cc -O1 -c -I"$rdp/vulkan-headers/include" "$rdp/volk/volk.c" -o "$work/volk.o"
+    # shellcheck disable=SC2086
+    c++ -std=c++20 -O1 -g -w -fsanitize=address,undefined -DPS5_COMPUTE_FX_VOLK -I"$rdp/vulkan" -I"$rdp/util" -I"$rdp/volk" \
+        -I"$rdp/vulkan-headers/include" -I"$fg" "$here/glue_test.cpp" "$fg/ps5_compute_fx.cpp" $granite "$work/volk.o" \
+        -o "$work/glue_test" -ldl -lpthread
+    for size in "1280 480" "5120 1920"; do
+        # shellcheck disable=SC2086
+        VK_ICD_FILENAMES=$icd VK_DRIVER_FILES=$icd ASAN_OPTIONS=detect_leaks=0 "$work/glue_test" $size | grep -v '^\['
+    done
+fi

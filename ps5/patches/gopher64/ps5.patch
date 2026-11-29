@@ -193,10 +193,10 @@ index d4bd4a1..a6346d9 100644
 +    println!("cargo::rustc-cfg=psgopher_rsp_jit");
 +}
 diff --git a/parallel-rdp/interface.cpp b/parallel-rdp/interface.cpp
-index b741e0d..a33d87c 100644
+index b741e0d..59f231b 100644
 --- a/parallel-rdp/interface.cpp
 +++ b/parallel-rdp/interface.cpp
-@@ -20,6 +20,126 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+@@ -20,6 +20,124 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
  
  using namespace Vulkan;
  
@@ -222,8 +222,6 @@ index b741e0d..a33d87c 100644
 +static void psgopher_post_release();
 +#ifdef PSGOPHER_FRAMEGEN
 +// Crux2's frame generation (ps5/framegen): its pictures between the game's own
-+#include "ps5_compute_fx.h"
-+#include "ps5_framegen_pacer.h"
 +static void psgopher_framegen_release();
 +template <typename Word> static void psgopher_framegen_settings(Word word);
 +static uint32_t psgopher_vi_origin; // the last VI origin register written: a new value, a new picture
@@ -323,7 +321,7 @@ index b741e0d..a33d87c 100644
  #define DP_STATUS_XBUS_DMA 0x01
  #define DP_STATUS_FREEZE 0x02
  #define DP_STATUS_FLUSH 0x04
-@@ -243,6 +363,77 @@ static bool texture_load_snapshot_filter(uint32_t address, uint32_t length) {
+@@ -243,6 +361,77 @@ static bool texture_load_snapshot_filter(uint32_t address, uint32_t length) {
    return false;
  }
  
@@ -401,7 +399,7 @@ index b741e0d..a33d87c 100644
  static TTF_Font *message_font;
  static std::queue<Message> messages;
  
-@@ -427,6 +618,36 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
+@@ -427,6 +616,36 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
      case USER_EVENT_FAST_FORWARD:
        callback.enable_speedlimiter = !callback.enable_speedlimiter;
        break;
@@ -438,7 +436,7 @@ index b741e0d..a33d87c 100644
      default:
        break;
      }
-@@ -459,6 +680,65 @@ JoystickEvent get_joystick_event() {
+@@ -459,6 +678,65 @@ JoystickEvent get_joystick_event() {
  
  void rdp_idle() { processor->idle(); }
  
@@ -504,7 +502,7 @@ index b741e0d..a33d87c 100644
  static void rdp_new_processor() {
    RDP::CommandProcessorFlags flags =
        RDP::COMMAND_PROCESSOR_FLAG_HOST_VISIBLE_HIDDEN_RDRAM_BIT |
-@@ -480,6 +760,14 @@ static void rdp_new_processor() {
+@@ -480,6 +758,14 @@ static void rdp_new_processor() {
    processor = new RDP::CommandProcessor(wsi->get_device(), gfx_info.RDRAM, 0,
                                          gfx_info.RDRAM_SIZE,
                                          gfx_info.RDRAM_SIZE / 2, flags);
@@ -519,7 +517,7 @@ index b741e0d..a33d87c 100644
    g_tmem = processor->get_tmem();
    if (!g_tmem) {
      LOGE("Failed to get tmem\n");
-@@ -496,6 +784,28 @@ static void rdp_new_processor() {
+@@ -496,6 +782,28 @@ static void rdp_new_processor() {
  
    synchronous_rdram_uploads =
        single_threaded && !processor->is_rdram_host_coherent();
@@ -548,7 +546,7 @@ index b741e0d..a33d87c 100644
    // Staging uploads that run on this thread cannot race CPU writes, so track
    // the blocks the GPU may write within each readback page in that mode.
    rdram_tracker.reset(gfx_info.RDRAM_SIZE,
-@@ -547,10 +857,24 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+@@ -547,10 +855,24 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
    }
  
    gfx_info = _gfx_info;
@@ -573,7 +571,7 @@ index b741e0d..a33d87c 100644
    } else {
      fragment_spirv = plain_fragment_spirv;
      fragment_size = sizeof(plain_fragment_spirv);
-@@ -575,13 +899,29 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+@@ -575,13 +897,29 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
      rdp_close();
      return false;
    }
@@ -603,7 +601,7 @@ index b741e0d..a33d87c 100644
  
    if (!processor->device_is_supported()) {
      LOGE("Failed to init parallel-rdp processor.\n");
-@@ -606,6 +946,16 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+@@ -606,6 +944,16 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
  
    callback.emu_running = true;
    callback.enable_speedlimiter = true;
@@ -620,7 +618,7 @@ index b741e0d..a33d87c 100644
    callback.paused = false;
    callback.save_state_slot = save_state_slot;
    crop_letterbox = false;
-@@ -642,6 +992,14 @@ void rdp_close() {
+@@ -642,6 +990,14 @@ void rdp_close() {
      TTF_CloseFont(achievement_challenge_indicator_font);
      achievement_challenge_indicator_font = nullptr;
    }
@@ -635,7 +633,7 @@ index b741e0d..a33d87c 100644
    if (processor) {
      delete processor;
      processor = nullptr;
-@@ -733,9 +1091,562 @@ static uint32_t pop_message_callback(void *userdata, SDL_TimerID timerID,
+@@ -733,9 +1089,400 @@ static uint32_t pop_message_callback(void *userdata, SDL_TimerID timerID,
    return 0;
  }
  
@@ -775,173 +773,11 @@ index b741e0d..a33d87c 100644
 +}
 +
 +#ifdef PSGOPHER_FRAMEGEN
-+// Frame generation (BENCH > Video, Frame Generation; off by default: PSGOPHER_FRAMEGEN_MODE).
-+// Crux2's (Press5elect): a game that draws 30 (or 20) pictures a second shows each for two (or
-+// three) VIs, and the repeats are replaced by pictures made between the last two new ones by
-+// PS5ComputeFX::OpticalFlowFG (AMD's FSR 3 optical flow and Crux2's passes, ps5/framegen); which
-+// picture goes out at each VI, and when between the two, is Crux2's PS5FrameGen::Pacer. A new
-+// picture is a new VI origin (the game handed over another framebuffer). Everything is shown a VI
-+// later than without while pictures are made; a game at 60 is left as it is.
-+static struct {
-+  bool on = false;
-+  PS5ComputeFX::Quality quality = PS5ComputeFX::Quality::Balanced;
-+  PS5ComputeFX::OpticalFlowFG flow;
-+  bool failed = false;
-+  PS5FrameGen::Pacer pacer;
-+  Vulkan::ImageHandle frames[2]; // copies of the last two new pictures
-+  unsigned newest = 0, count = 0;
-+  Vulkan::ImageHandle out;       // the picture made
-+  bool out_written = false;      // (UNDEFINED until the first record)
-+  uint32_t last_origin = 0;
-+  uint64_t made = 0, own = 0;
-+  uint32_t said = ~0u, says = 0;
-+} psg_fg;
-+
-+// the settings (rdp_init, with its word() reader)
-+template <typename Word> static void psgopher_framegen_settings(Word word) {
-+    psg_fg.on = !strcmp(word("PSGOPHER_FRAMEGEN_MODE", "off"), "on");
-+    const char *q = word("PSGOPHER_FRAMEGEN_QUALITY", "balanced");
-+    psg_fg.quality = !strcmp(q, "performance") ? PS5ComputeFX::Quality::Performance
-+                     : !strcmp(q, "best")      ? PS5ComputeFX::Quality::Best
-+                                               : PS5ComputeFX::Quality::Balanced;
-+    psg_fg.failed = false;
-+    psg_fg.said = ~0u;
-+    psg_fg.says = 0;
-+    psgopher_say("video: frame generation %s", psg_fg.on ? (q[0] == 'p' ? "on (Crux2's: FSR 3 optical flow, performance)"
-+                                                           : q[0] == 'b' && q[1] == 'e' ? "on (Crux2's: FSR 3 optical flow, best)"
-+                                                                         : "on (Crux2's: FSR 3 optical flow, balanced)")
-+                                                  : "off");
++static void psgopher_framegen_wait_idle() {
++  if (wsi)
++    wsi->get_device().wait_idle();
 +}
-+
-+static void psgopher_framegen_release() {
-+  if (psg_fg.flow.IsCreated()) {
-+    if (wsi)
-+      wsi->get_device().wait_idle();
-+    psg_fg.flow.Destroy();
-+  }
-+  for (auto &f : psg_fg.frames)
-+    f.reset();
-+  psg_fg.out.reset();
-+  psg_fg.count = 0;
-+  psg_fg.pacer.Reset();
-+  if (psg_fg.own)
-+    psgopher_say("video: frame generation made %llu pictures between the game's %llu",
-+                 (unsigned long long)psg_fg.made, (unsigned long long)psg_fg.own);
-+  psg_fg.made = psg_fg.own = 0;
-+}
-+
-+// The picture to show at this VI: the game's own (image), the newest of its pictures kept, or one
-+// made between the last two
-+static Vulkan::ImageHandle psgopher_framegen(Vulkan::Device &device, Vulkan::ImageHandle image) {
-+  if (!psg_fg.on || psg_fg.failed || !image) {
-+    psg_fg.count = 0;
-+    psg_fg.pacer.Reset();
-+    return image;
-+  }
-+  const bool came = psgopher_vi_origin != psg_fg.last_origin;
-+  psg_fg.last_origin = psgopher_vi_origin;
-+  const bool fresh = psg_fg.pacer.Vsync(came);
-+  const unsigned w = image->get_width(), h = image->get_height();
-+  if (psg_fg.frames[0] && (psg_fg.frames[0]->get_width() != w || psg_fg.frames[0]->get_height() != h ||
-+                           psg_fg.frames[0]->get_format() != image->get_format())) {
-+    // another size (a new video mode): what was kept is of no use, the flow is made again
-+    device.wait_idle();
-+    psg_fg.flow.Destroy();
-+    for (auto &f : psg_fg.frames)
-+      f.reset();
-+    psg_fg.out.reset();
-+    psg_fg.count = 0;
-+    psg_fg.pacer.Reset();
-+  }
-+  if (!psg_fg.frames[0]) {
-+    auto info = Vulkan::ImageCreateInfo::immutable_2d_image(w, h, image->get_format());
-+    info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-+    info.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
-+    for (auto &f : psg_fg.frames)
-+      f = device.create_image(info);
-+    auto out = Vulkan::ImageCreateInfo::immutable_2d_image(w, h, VK_FORMAT_R8G8B8A8_UNORM);
-+    out.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
-+    out.initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
-+    out.layout = Vulkan::ImageLayout::General;
-+    psg_fg.out = device.create_image(out);
-+    psg_fg.out_written = false;
-+    PS5ComputeFX::Device d;
-+    d.physicalDevice = device.get_physical_device();
-+    d.device = device.get_device();
-+    d.framesInFlight = std::max(3u, device.get_num_frame_contexts());
-+    if (!psg_fg.frames[0] || !psg_fg.frames[1] || !psg_fg.out ||
-+        !psg_fg.flow.Create(d, w, h, VK_FORMAT_R8G8B8A8_UNORM, psg_fg.quality)) {
-+      psgopher_say("video: frame generation could not be made (%s): off", psg_fg.flow.LastError());
-+      psg_fg.failed = true;
-+      return image;
-+    }
-+    psgopher_say("video: frame generation works on %ux%u (the flow at %ux%u, %u levels, %.1f MB)", w, h,
-+                 psg_fg.flow.FlowWidth(), psg_fg.flow.FlowHeight(), psg_fg.flow.Levels(),
-+                 double(psg_fg.flow.MemoryBytes()) / 1048576.0);
-+  }
-+  auto cmd = device.request_command_buffer();
-+  if (fresh) {
-+    // the new picture over the older kept one (the last record read it)
-+    psg_fg.own++;
-+    psg_fg.newest ^= 1;
-+    auto &dst = *psg_fg.frames[psg_fg.newest];
-+    cmd->image_barrier(dst, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-+                       VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, VK_PIPELINE_STAGE_2_COPY_BIT,
-+                       VK_ACCESS_2_TRANSFER_WRITE_BIT);
-+    cmd->image_barrier(*image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-+                       VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
-+                       VK_ACCESS_2_TRANSFER_READ_BIT);
-+    cmd->copy_image(dst, *image);
-+    cmd->image_barrier(*image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-+                       VK_PIPELINE_STAGE_2_COPY_BIT, 0, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-+                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-+    cmd->image_barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-+                       VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-+                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-+                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-+    psg_fg.count = std::min(psg_fg.count + 1, 2u);
-+  }
-+  const bool making = psg_fg.count == 2 && psg_fg.pacer.Makes(1);
-+  const uint32_t says = making ? psg_fg.pacer.period : 0;
-+  if (says != psg_fg.said && psg_fg.says < 24) {
-+    psg_fg.said = says;
-+    psg_fg.says++;
-+    if (making)
-+      psgopher_say("video: frame generation: the game shows a new picture every %u VI(s); %u made between each two",
-+                   psg_fg.pacer.period, psg_fg.pacer.period - 1);
-+    else
-+      psgopher_say("video: frame generation: nothing to make (a new picture every VI, or the game stands still)");
-+  }
-+  Vulkan::ImageHandle shown = image;
-+  if (making) {
-+    const float t = psg_fg.pacer.Time(0, 1);
-+    if (t < 1.0f) {
-+      // (the made picture was read by the last VI's blit: wait for that before it is written)
-+      cmd->image_barrier(*psg_fg.out, psg_fg.out_written ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED,
-+                         VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
-+                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-+                         VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-+      PS5ComputeFX::FrameGenInput in;
-+      in.previous = psg_fg.frames[psg_fg.newest ^ 1]->get_view().get_view().view;
-+      in.current = psg_fg.frames[psg_fg.newest]->get_view().get_view().view;
-+      in.output = psg_fg.out->get_view().get_view().view;
-+      in.t = t;
-+      in.showCurrentOnCut = true;
-+      if (psg_fg.flow.Record(cmd->get_command_buffer(), in)) {
-+        psg_fg.out_written = true;
-+        psg_fg.made++;
-+        shown = psg_fg.out;
-+      } else {
-+        psgopher_say("video: frame generation failed (%s): off", psg_fg.flow.LastError());
-+        psg_fg.failed = true;
-+      }
-+    } else {
-+      shown = psg_fg.frames[psg_fg.newest];
-+    }
-+  }
-+  device.submit(cmd);
-+  return shown;
-+}
++#include "psgopher_framegen.hpp" // (ps5/framegen: the state, the settings and psgopher_framegen)
 +#endif
 +
 +// a layer the pass before drew, for the next pass to read
@@ -1198,7 +1034,7 @@ index b741e0d..a33d87c 100644
    options.blend_previous_frame = !gfx_info.ssaa;
    options.upscale_deinterlacing = gfx_info.ssaa;
    if (gfx_info.ssaa) {
-@@ -754,6 +1665,7 @@ static void render_frame(Vulkan::Device &device) {
+@@ -754,6 +1501,7 @@ static void render_frame(Vulkan::Device &device) {
        break;
      }
    }
@@ -1206,7 +1042,7 @@ index b741e0d..a33d87c 100644
  
    if (crop_letterbox && gfx_info.widescreen) {
      options.crop_rect.enable = true;
-@@ -765,8 +1677,28 @@ static void render_frame(Vulkan::Device &device) {
+@@ -765,8 +1513,28 @@ static void render_frame(Vulkan::Device &device) {
        options.crop_rect.bottom = 30;
      }
    }
@@ -1235,7 +1071,7 @@ index b741e0d..a33d87c 100644
  
    Vulkan::ResourceLayout vertex_layout = {};
    Vulkan::ResourceLayout fragment_layout = {};
-@@ -776,16 +1708,107 @@ static void render_frame(Vulkan::Device &device) {
+@@ -776,16 +1544,107 @@ static void render_frame(Vulkan::Device &device) {
      fragment_layout.push_constant_size = sizeof(Push);
  
    // This request is cached.
@@ -1343,7 +1179,7 @@ index b741e0d..a33d87c 100644
  
      cmd->set_program(program);
  
-@@ -800,7 +1823,11 @@ static void render_frame(Vulkan::Device &device) {
+@@ -800,7 +1659,11 @@ static void render_frame(Vulkan::Device &device) {
      if (image) {
        calculate_viewport(&vp.x, &vp.y, &vp.width, &vp.height,
                           image->get_height() /
@@ -1355,7 +1191,7 @@ index b741e0d..a33d87c 100644
  
        if (gfx_info.crt) {
          // Set shader parameters
-@@ -813,13 +1840,39 @@ static void render_frame(Vulkan::Device &device) {
+@@ -813,13 +1676,39 @@ static void render_frame(Vulkan::Device &device) {
          cmd->push_constants(&push, 0, sizeof(push));
        }
  
@@ -1395,7 +1231,7 @@ index b741e0d..a33d87c 100644
      if (!messages.empty()) {
        Message *message = &messages.front();
        if (!message->image) {
-@@ -846,17 +1899,52 @@ static void render_frame(Vulkan::Device &device) {
+@@ -846,17 +1735,52 @@ static void render_frame(Vulkan::Device &device) {
      if (messages.empty() && display_fps && fps_image) {
        draw_fps(cmd, vp);
      }
@@ -1448,7 +1284,7 @@ index b741e0d..a33d87c 100644
    auto &device = wsi->get_device();
    render_frame(device);
  }
-@@ -870,9 +1958,53 @@ void rdp_update_screen() {
+@@ -870,9 +1794,53 @@ void rdp_update_screen() {
    void *android_pointer = SDL_GetPointerProperty(
        props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
    if (android_pointer && wsi_platform->is_surface_valid()) {
@@ -1502,7 +1338,7 @@ index b741e0d..a33d87c 100644
  #ifdef __ANDROID__
    } else {
      SDL_PumpEvents();
-@@ -904,9 +2036,15 @@ void rdp_check_rdram(uint32_t address, uint32_t length, bool write) {
+@@ -904,9 +1872,15 @@ void rdp_check_rdram(uint32_t address, uint32_t length, bool write) {
    if (stamp <= completed)
      return;
    // Signal the queued commands if they haven't been submitted yet.
@@ -1518,7 +1354,7 @@ index b741e0d..a33d87c 100644
  }
  
  size_t rdp_state_size() {
-@@ -933,6 +2071,56 @@ void rdp_save_state(uint8_t *state) {
+@@ -933,6 +1907,56 @@ void rdp_save_state(uint8_t *state) {
           &snapshot, sizeof(snapshot));
  }
  
@@ -1575,7 +1411,7 @@ index b741e0d..a33d87c 100644
  void rdp_load_state(GFX_INFO _gfx_info, const uint8_t *state,
                      size_t state_size) {
    gfx_info = _gfx_info;
-@@ -956,6 +2144,11 @@ void rdp_load_state(GFX_INFO _gfx_info, const uint8_t *state,
+@@ -956,6 +1980,11 @@ void rdp_load_state(GFX_INFO _gfx_info, const uint8_t *state,
               processor->get_hidden_rdram_size(),
           sizeof(snapshot));
    processor->load_render_state(snapshot);
@@ -1587,7 +1423,7 @@ index b741e0d..a33d87c 100644
  }
  
  static void push_onscreen_message(void *data) {
-@@ -987,8 +2180,12 @@ static const uint64_t RDP_SCANLINE_CLOCKS = 16;
+@@ -987,8 +2016,12 @@ static const uint64_t RDP_SCANLINE_CLOCKS = 16;
  static const uint64_t RDP_SYNC_CLOCKS = 50;
  
  // RDP clocks (62.5 MHz) to CPU cycles (93.75 MHz)
@@ -1601,7 +1437,7 @@ index b741e0d..a33d87c 100644
  }
  
  static uint64_t rdp_pixel_clocks(uint64_t pixels) {
-@@ -1075,51 +2272,10 @@ void rdp_translate_busy_until(uint64_t old_count, uint64_t new_count) {
+@@ -1075,51 +2108,10 @@ void rdp_translate_busy_until(uint64_t old_count, uint64_t new_count) {
    rdp_device.busy_until = new_count + remaining;
  }
  
@@ -1656,7 +1492,7 @@ index b741e0d..a33d87c 100644
    while (rdp_device.cmd_cur - rdp_device.cmd_ptr < 0) {
      uint32_t w1 = rdp_device.cmd_data[2 * rdp_device.cmd_cur];
      uint32_t w2 = rdp_device.cmd_data[2 * rdp_device.cmd_cur + 1];
-@@ -1137,7 +2293,7 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1137,7 +2129,7 @@ uint64_t rdp_process_commands(uint64_t now) {
                                   &rdp_device.cmd_data[2 * rdp_device.cmd_cur]);
  
      if (command >= 0x26 && command <= 0x29) { // Sync{Load,Pipe,Tile,Full}
@@ -1665,7 +1501,7 @@ index b741e0d..a33d87c 100644
      } else if (command >= 0x08 && command <= 0x0F) {
        rdp_add_busy(RDP_PRIMITIVE_SETUP_CLOCKS +
                     rdp_pixel_clocks(rdp_triangle_pixels(
-@@ -1205,7 +2361,19 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1205,7 +2197,19 @@ uint64_t rdp_process_commands(uint64_t now) {
        break;
      case RDP::Op::SetTextureImage:
        rdp_device.frame_buffer_info.texture_pixel_size = (w1 >> 19) & 0x3;
@@ -1673,19 +1509,19 @@ index b741e0d..a33d87c 100644
 +      if (rdp_threaded)
 +        rdp_texture_image = {w2 & 0x00ffffffu, (w1 & 0x3ffu) + 1, (w1 >> 19) & 3u};
 +#endif
-       break;
++      break;
 +#ifdef PSGOPHER
 +    case RDP::Op::LoadTLut:
 +    case RDP::Op::LoadTile:
 +    case RDP::Op::LoadBlock:
 +      if (rdp_threaded)
 +        mark_texture_load(RDP::Op(command), w1, w2);
-+      break;
+       break;
 +#endif
      case RDP::Op::SetScissor: {
        uint32_t upper_left_x = ((w1 >> 12) & 0xFFF) >> 2;
        uint32_t upper_left_y = (w1 & 0xFFF) >> 2;
-@@ -1233,8 +2401,12 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1233,8 +2237,12 @@ uint64_t rdp_process_commands(uint64_t now) {
        rdp_device.frame_buffer_info.depth_update =
            depth_allowed && (w2 & (1u << 5));
      } break;
@@ -1699,7 +1535,7 @@ index b741e0d..a33d87c 100644
        // SyncFull itself adds RDP_SYNC_CLOCKS, so busy_until > now here
        interrupt_timer = rdp_device.busy_until - now;
        break;
-@@ -1252,6 +2424,104 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1252,6 +2260,104 @@ uint64_t rdp_process_commands(uint64_t now) {
    return interrupt_timer;
  }
  
@@ -1804,7 +1640,7 @@ index b741e0d..a33d87c 100644
  static void rdp_set_fps_callback(void *userdata) {
    FPS_DATA *data = (FPS_DATA *)userdata;
    if (!wsi) {
-@@ -1264,7 +2534,21 @@ static void rdp_set_fps_callback(void *userdata) {
+@@ -1264,7 +2370,21 @@ static void rdp_set_fps_callback(void *userdata) {
    delete data;
  }
  

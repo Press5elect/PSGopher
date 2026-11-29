@@ -719,11 +719,17 @@ namespace PS5ComputeFX
 	bool OpticalFlowFG::Record(VkCommandBuffer cmd, const FrameGenInput& in, const Timestamps* timestamps)
 	{
 		if (!m_device.device || !cmd || !in.previous || !in.current || !in.output)
+		{
+			m_error = !m_device.device ? "not made" : !cmd ? "no command buffer" : "an image view is missing";
 			return false;
+		}
 		const uint32_t slot = static_cast<uint32_t>(m_records % m_device.framesInFlight);
 		const VkDevice d = m_device.device;
 		if (vkResetDescriptorPool(d, m_framePools[slot], 0) != VK_SUCCESS)
+		{
+			m_error = "vkResetDescriptorPool failed";
 			return false;
+		}
 		const VkImageLayout G = VK_IMAGE_LAYOUT_GENERAL, R = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 		const VkImageView pictures[2] = {in.previous, in.current};
 
@@ -734,7 +740,10 @@ namespace PS5ComputeFX
 			prepareSet[picture] = AllocateSet(m_device, m_framePools[slot], m_setLayouts[kPrepareLuma]);
 			refineSet[picture] = AllocateSet(m_device, m_framePools[slot], m_setLayouts[kRefine]);
 			if (!prepareSet[picture] || !refineSet[picture])
+			{
+				m_error = "vkAllocateDescriptorSets failed (the luma or refine set)";
 				return false;
+			}
 			const Bind prepare[3] = {{pictures[picture], R}, {VK_NULL_HANDLE, G}, {m_luma[picture][0].view, G}};
 			WriteSet(m_device, prepareSet[picture], kPassSpecs[kPrepareLuma].bindings, 0, prepare, m_linear);
 		}
@@ -748,7 +757,10 @@ namespace PS5ComputeFX
 		}
 		compositeSet = AllocateSet(m_device, m_framePools[slot], m_setLayouts[kComposite]);
 		if (!compositeSet)
+		{
+			m_error = "vkAllocateDescriptorSets failed (the composite set)";
 			return false;
+		}
 		const Bind composite[8] = {{in.previous, R}, {in.current, R}, {VK_NULL_HANDLE, G}, {m_field[0].view, G}, {m_field[1].view, G},
 			{m_verdict.view, G}, {in.output, G}, {m_camera.view, G}};
 		WriteSet(m_device, compositeSet, kPassSpecs[kComposite].bindings, 0, composite, m_linear);
