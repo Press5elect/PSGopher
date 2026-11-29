@@ -212,6 +212,27 @@ fn compare(mut a: Args) {
     );
 }
 
+// The renderer (src/render.cpp, built with LOCKSTEP_RENDER=1): the candidate core's RDP commands,
+// VI registers and frames to parallel-rdp, and frame generation on its pictures
+#[cfg(lockstep_render)]
+mod render {
+    unsafe extern "C" {
+        fn lockstep_render_init(rdram: *const u8, size: usize);
+        fn lockstep_render_command(words: *const u32, count: u32);
+        fn lockstep_render_vi(reg: u32, value: u32);
+        fn lockstep_render_frame();
+        pub fn lockstep_render_close();
+    }
+    pub fn hook() {
+        use candidate::ui::video as v;
+        use std::sync::atomic::Ordering::Relaxed;
+        v::RENDER_INIT.store(lockstep_render_init as unsafe extern "C" fn(*const u8, usize) as usize, Relaxed);
+        v::RENDER_COMMAND.store(lockstep_render_command as unsafe extern "C" fn(*const u32, u32) as usize, Relaxed);
+        v::RENDER_VI.store(lockstep_render_vi as unsafe extern "C" fn(u32, u32) as usize, Relaxed);
+        v::RENDER_FRAME.store(lockstep_render_frame as unsafe extern "C" fn() as usize, Relaxed);
+    }
+}
+
 fn trace(mut a: Args) {
     let core = a.value("--core").unwrap_or_else(|| die("--core original|candidate"));
     let out = a.value("--out").unwrap_or_else(|| die("--out FILE"));
@@ -226,6 +247,12 @@ fn trace(mut a: Args) {
         "candidate" => glue_candidate::run,
         _ => die("--core original|candidate"),
     };
+    #[cfg(lockstep_render)]
+    let rendering = core == "candidate" && std::env::var_os("RENDER_OUT").is_some();
+    #[cfg(lockstep_render)]
+    if rendering {
+        render::hook();
+    }
     let rx = spawn(&core, f, cfg);
     use std::io::Write;
     let mut w = std::io::BufWriter::new(std::fs::File::create(&out).unwrap());
@@ -235,6 +262,10 @@ fn trace(mut a: Args) {
         n += 1;
     }
     println!("lockstep: {n} checkpoints -> {out}");
+    #[cfg(lockstep_render)]
+    if rendering {
+        unsafe { render::lockstep_render_close() };
+    }
 }
 
 fn diff_traces(mut a: Args) {

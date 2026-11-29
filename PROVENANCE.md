@@ -119,6 +119,8 @@ title folder's `licenses/`. This file claims none of it. Among it:
 - **AMD FidelityFX SDK 2.3.0** (Advanced Micro Devices, MIT): the optical flow frame generation runs
   (`ps5/framegen/third_party/fidelityfx`, by way of Crux2); **NVIDIA Image Scaling** v1.0.3 (NVIDIA,
   MIT; `ps5/framegen/third_party/nis`, carried with Crux2's module, not used by PSGopher yet).
+- **MihawkGen** (Mihawk, GPL-3.0-or-later; mihawk-99/PS5_MihawkGen at c57232a, by way of Crux2): Frame
+  Generation's MihawkGen method and its trained network (`ps5/framegen/third_party/mihawkgen`, unchanged).
 - **NVIDIA FXAA 3.11** (Timothy Lottes, NVIDIA; BSD 3-clause as `FXAA3_11.h` carries it in NVIDIA's
   GameWorks Graphics Samples, SDK v3.00): the Post Anti-Aliasing row's algorithm, ported to
   `ps5/shaders/psgopher_fxaa.frag`.

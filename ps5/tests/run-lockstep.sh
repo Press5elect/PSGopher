@@ -110,6 +110,8 @@ export CARGO_TARGET_DIR="$work/target"
 # ParaLLEl-RSP for the RSP's Recompiler mode (core/build.rs), when it has been fetched
 [[ -d $root/vendor/parallel-rsp ]] && export PSGOPHER_PARALLEL_RSP="$root/vendor/parallel-rsp"
 echo "==> building original ($( [[ -n $original_dir ]] && echo "$original_dir" || echo "${original_ref:0:12}")) and candidate ($candidate)" >&2
+# (LOCKSTEP_RENDER=1: the harness's renderer too, for `trace` with RENDER_OUT: harness/build.rs)
+export LOCKSTEP_ROOT="$root" LOCKSTEP_CANDIDATE="$candidate"
 (cd "$ws" && cargo "+$toolchain" build -q --release -p lockstep-harness)
 bin="$CARGO_TARGET_DIR/release/lockstep"
 

@@ -220,6 +220,10 @@
   "label": "written",
   "choices": "written"
  },
+ "frame_generation_method": {
+  "label": "written",
+  "choices": "written"
+ },
  "frame_generation_quality": {
   "label": "written",
   "choices": "written"

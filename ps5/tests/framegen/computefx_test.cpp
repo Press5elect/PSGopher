@@ -33,6 +33,9 @@
 //   CFX_NO_FG=1        NIS only
 
 #include "../../framegen/ps5_compute_fx.h"
+#ifdef CFX_WITH_MIHAWK
+#include "framegen.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -1159,6 +1162,251 @@ static void test_nis(const std::string& out, bool half)
 	nis.Destroy();
 }
 
+// ---- PSGopher: --eval
+static bool read_ppm(const std::string& path, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h)
+{
+	FILE* f = std::fopen(path.c_str(), "rb");
+	if (!f)
+		return false;
+	int mx = 0;
+	if (std::fscanf(f, "P6 %u %u %d", &w, &h, &mx) != 3)
+	{
+		std::fclose(f);
+		return false;
+	}
+	std::fgetc(f);
+	std::vector<uint8_t> rgb(size_t(w) * h * 3);
+	const size_t got = std::fread(rgb.data(), 1, rgb.size(), f);
+	std::fclose(f);
+	if (got != rgb.size())
+		return false;
+	rgba.resize(size_t(w) * h * 4);
+	for (size_t i = 0; i < size_t(w) * h; i++)
+	{
+		rgba[4 * i] = rgb[3 * i];
+		rgba[4 * i + 1] = rgb[3 * i + 1];
+		rgba[4 * i + 2] = rgb[3 * i + 2];
+		rgba[4 * i + 3] = 255;
+	}
+	return true;
+}
+
+static double psnr_wh(const uint8_t* a, const uint8_t* b, uint32_t w, uint32_t h, const std::vector<uint8_t>* mask = nullptr)
+{
+	double se = 0;
+	size_t n = 0;
+	for (size_t i = 0; i < size_t(w) * h; i++)
+	{
+		if (mask && !(*mask)[i])
+			continue;
+		for (int c = 0; c < 3; c++)
+		{
+			const double d = double(a[4 * i + c]) - double(b[4 * i + c]);
+			se += d * d;
+		}
+		n += 3;
+	}
+	if (!n)
+		return 99;
+	const double mse = se / double(n);
+	return mse <= 1e-10 ? 99.0 : 10.0 * std::log10(255.0 * 255.0 / mse);
+}
+
+static int run_eval(const char* dir)
+{
+	std::vector<std::vector<uint8_t>> pics;
+	uint32_t w = 0, h = 0;
+	for (int vi = 0; vi < 20000; vi++)
+	{
+		char name[512];
+		std::snprintf(name, sizeof(name), "%s/vi%04d-game.ppm", dir, vi);
+		std::vector<uint8_t> p;
+		uint32_t pw, ph;
+		if (!read_ppm(name, p, pw, ph))
+			continue;
+		w = pw, h = ph;
+		pics.push_back(std::move(p)); // (each a new picture: the renderer names the repeats "same")
+	}
+	std::printf("  eval: %zu distinct pictures of %ux%u in %s\n", pics.size(), w, h, dir);
+	// CFX_VSCALE=2: the pictures made from the pictures doubled in height (square pixels for a
+	// 240-line picture shown 4:3), and halved again to be compared
+	const uint32_t vscale = std::getenv("CFX_VSCALE") ? uint32_t(std::atoi(std::getenv("CFX_VSCALE"))) : 1;
+	const uint32_t h1 = h;
+	std::vector<std::vector<uint8_t>> truths = pics;
+	if (vscale > 1)
+	{
+		for (auto& p : pics)
+		{
+			std::vector<uint8_t> q(size_t(w) * h * vscale * 4);
+			for (uint32_t y = 0; y < h * vscale; y++)
+			{
+				// (linear between the rows: what a 4:3 scaler would show)
+				const float sy = (y + 0.5f) / vscale - 0.5f;
+				const int y0 = std::clamp(int(std::floor(sy)), 0, int(h) - 1), y1 = std::min(y0 + 1, int(h) - 1);
+				const float f = std::clamp(sy - std::floor(sy), 0.0f, 1.0f);
+				for (uint32_t x = 0; x < w * 4; x++)
+					q[(size_t(y) * w * 4) + x] = uint8_t(std::lround(p[size_t(y0) * w * 4 + x] * (1 - f) + p[size_t(y1) * w * 4 + x] * f));
+			}
+			p.swap(q);
+		}
+		h *= vscale;
+	}
+	if (pics.size() < 3)
+		return 1;
+#ifdef CFX_WITH_MIHAWK
+	// CFX_MIHAWK=network.fgw: MihawkGen's network instead of the optical flow
+	fg_context* mihawk = nullptr;
+	if (const char* net = std::getenv("CFX_MIHAWK"))
+	{
+		fg_create_info ci = {};
+		ci.device = s_device;
+		ci.physical_device = s_gpu;
+		ci.width = w;
+		ci.height = h;
+		ci.slots = 1;
+		ci.output_format = VK_FORMAT_R8G8B8A8_UNORM;
+		char err[256] = {};
+		if (fg_context_create(&ci, &mihawk, err, sizeof(err)) != VK_SUCCESS)
+		{
+			std::fprintf(stderr, "mihawk: %s\n", err);
+			return 2;
+		}
+		FILE* f = std::fopen(net, "rb");
+		std::vector<uint8_t> blob;
+		if (f)
+		{
+			std::fseek(f, 0, SEEK_END);
+			blob.resize(std::ftell(f));
+			std::fseek(f, 0, SEEK_SET);
+			if (std::fread(blob.data(), 1, blob.size(), f) != blob.size())
+				blob.clear();
+			std::fclose(f);
+		}
+		if (blob.empty() || fg_context_load_network(mihawk, blob.data(), blob.size(), err, sizeof(err)) != VK_SUCCESS)
+		{
+			std::fprintf(stderr, "mihawk network: %s\n", err);
+			return 2;
+		}
+	}
+#endif
+	Quality quality = Quality::Best;
+	if (const char* q = std::getenv("CFX_QUALITY"))
+		quality = Quality(std::atoi(q));
+	OpticalFlowFG fg;
+	if (!fg.Create(device_info(), w, h, VK_FORMAT_R8G8B8A8_UNORM, quality))
+	{
+		std::fprintf(stderr, "Create: %s\n", fg.LastError());
+		return 2;
+	}
+	OpticalFlowFG::Tuning tuning;
+	if (const char* tune = std::getenv("CFX_TUNE"))
+		std::sscanf(tune, "%f,%f,%f,%f", &tuning.oneSidedCost, &tuning.giveUp, &tuning.tolerance, &tuning.otherCost);
+	if (const char* st = std::getenv("CFX_STILL"))
+		tuning.stillLimit = float(std::atof(st)) / 255.0f;
+	fg.SetTuning(tuning);
+	TestImage older = make_image(w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT);
+	TestImage newer = make_image(w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT);
+	TestImage out = make_image(w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_STORAGE_BIT);
+	set_general(out);
+	const size_t bytes = size_t(w) * h * 4;
+	std::vector<uint8_t> made(bytes), mixed(bytes), made1(size_t(w) * h1 * 4), a1, b1;
+	double sum[3] = {}, sumMove[3] = {};
+	size_t n = 0, nMove = 0;
+	const char* save = std::getenv("CFX_SAVE");
+	for (size_t i = 1; i + 1 < pics.size(); i++)
+	{
+		const auto &a = pics[i - 1], &b = pics[i + 1];
+		upload(older, a.data(), bytes, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		upload(newer, b.data(), bytes, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+		VkCommandBuffer cmd = begin();
+		FrameGenInput in;
+		in.previous = older.view;
+		in.current = newer.view;
+		in.output = out.view;
+		in.t = 0.5f;
+#ifdef CFX_WITH_MIHAWK
+		if (mihawk)
+		{
+			fg_frame_pair pair = {};
+			pair.prev_color = older.view;
+			pair.next_color = newer.view;
+			pair.t = 0.5f;
+			fg_record_generate(mihawk, cmd, 0, FG_METHOD_NEURAL, &pair, out.view);
+		}
+		else
+#endif
+		if (!fg.Record(cmd, in))
+		{
+			std::fprintf(stderr, "Record: %s\n", fg.LastError());
+			return 2;
+		}
+		finish(cmd);
+		download(out, VK_IMAGE_LAYOUT_GENERAL, made.data(), bytes);
+		// back to the pictures' own height, against the real ones
+		for (uint32_t y = 0; y < h1; y++)
+			for (uint32_t x = 0; x < w * 4; x++)
+			{
+				int sum = 0;
+				for (uint32_t k = 0; k < vscale; k++)
+					sum += made[(size_t(y) * vscale + k) * w * 4 + x];
+				made1[size_t(y) * w * 4 + x] = uint8_t((sum + vscale / 2) / vscale);
+			}
+		const auto &ta = truths[i - 1], &truth = truths[i], &tb = truths[i + 1];
+		{
+		const auto &a = ta, &b = tb;
+		const uint32_t h = h1;
+		const size_t bytes = size_t(w) * h * 4;
+		std::vector<uint8_t>& made = made1;
+		mixed.resize(bytes);
+		for (size_t k = 0; k < bytes; k++)
+			mixed[k] = uint8_t((int(a[k]) + int(b[k]) + 1) / 2);
+		// where the picture changed (a moving thing), as a mask
+		std::vector<uint8_t> mask(size_t(w) * h);
+		size_t moving = 0;
+		for (size_t p = 0; p < size_t(w) * h; p++)
+		{
+			int d = 0;
+			for (int c = 0; c < 3; c++)
+				d = std::max(d, std::abs(int(a[4 * p + c]) - int(b[4 * p + c])));
+			mask[p] = d > 24;
+			moving += mask[p];
+		}
+		const double pm = psnr_wh(made.data(), truth.data(), w, h), pa = psnr_wh(a.data(), truth.data(), w, h),
+					 px = psnr_wh(mixed.data(), truth.data(), w, h);
+		sum[0] += pm, sum[1] += pa, sum[2] += px;
+		n++;
+		if (moving > size_t(w) * h / 50)
+		{
+			sumMove[0] += psnr_wh(made.data(), truth.data(), w, h, &mask);
+			sumMove[1] += psnr_wh(a.data(), truth.data(), w, h, &mask);
+			sumMove[2] += psnr_wh(mixed.data(), truth.data(), w, h, &mask);
+			nMove++;
+		}
+		if (save)
+		{
+			char name[512];
+			std::snprintf(name, sizeof(name), "%s/eval%04zu", save, i);
+			write_ppm(save, (std::string("eval") + std::to_string(i) + "-made").c_str(), made.data(), w, h);
+			(void)name;
+		}
+		}
+	}
+#ifdef CFX_WITH_MIHAWK
+	if (mihawk)
+		std::printf("  (MihawkGen's network, not the optical flow:)\n");
+#endif
+	std::printf("  eval (%s, oneSided %.2f giveUp %.2f tolerance %.2f still %.1f): %zu made; PSNR against the real picture: made %.2f, "
+				"the older again %.2f, the two mixed %.2f dB; where it moved (%zu pictures): made %.2f, again %.2f, mixed %.2f dB\n",
+		quality == Quality::Best ? "best" : quality == Quality::Balanced ? "balanced" : "performance", tuning.oneSidedCost, tuning.giveUp,
+		tuning.tolerance, tuning.stillLimit * 255.0f, n, sum[0] / n, sum[1] / n, sum[2] / n, nMove, nMove ? sumMove[0] / nMove : 0.0,
+		nMove ? sumMove[1] / nMove : 0.0, nMove ? sumMove[2] / nMove : 0.0);
+	fg.Destroy();
+	free_image(older);
+	free_image(newer);
+	free_image(out);
+	return 0;
+}
+
 int main(int argc, char** argv)
 {
 	if (argc < 2)
@@ -1169,12 +1417,15 @@ int main(int argc, char** argv)
 	const std::string out = argv[1];
 	bool compileOnly = false;
 	const char* fiFolder = nullptr;
+	const char* evalDir = nullptr;
 	for (int i = 2; i < argc; i++)
 	{
 		if (!std::strcmp(argv[i], "--compile-only"))
 			compileOnly = true;
 		else if (!std::strcmp(argv[i], "--fsr3-fi") && i + 1 < argc)
 			fiFolder = argv[++i];
+		else if (!std::strcmp(argv[i], "--eval") && i + 1 < argc)
+			evalDir = argv[++i];
 	}
 
 	VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -1237,6 +1488,11 @@ int main(int argc, char** argv)
 	queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
 	queries.queryCount = 16;
 	VK(vkCreateQueryPool(s_device, &queries, nullptr, &s_queries));
+	// PSGopher: --eval DIR: frame generation on a game's own pictures (DIR/vi*-game.ppm, the
+	// lockstep harness's renderer with frame generation off): each picture made from the one before
+	// it and the one after, at t = 0.5, against the real one (twice the motion of real use)
+	if (evalDir)
+		return run_eval(evalDir);
 
 	if (compileOnly)
 	{

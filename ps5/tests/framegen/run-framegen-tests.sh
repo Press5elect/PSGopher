@@ -45,11 +45,21 @@ if [[ -f $rdp/volk/volk.c ]]; then
         sed "s|^|$root/vendor/gopher64/|")
     cc -O1 -c -I"$rdp/vulkan-headers/include" "$rdp/volk/volk.c" -o "$work/volk.o"
     # shellcheck disable=SC2086
+    mh="$fg/third_party/mihawkgen"
+    for f in fg_common fg_neural fg_splat fg_vulkan; do
+        c++ -std=c++20 -O1 -g -w -fsanitize=address,undefined -include volk.h -I"$rdp/volk" -I"$rdp/vulkan-headers/include" \
+            -I"$mh/include" -I"$mh/src" -c "$mh/src/$f.cpp" -o "$work/mh_$f.o"
+    done
+    c++ -std=c++20 -O1 -c -DMIHAWKGEN_MODEL_PATH="\"$mh/model/network.fgw\"" "$fg/psgopher_mihawkgen_model.cpp" -o "$work/mh_model.o"
+    # shellcheck disable=SC2086
     c++ -std=c++20 -O1 -g -w -fsanitize=address,undefined -DPS5_COMPUTE_FX_VOLK -I"$rdp/vulkan" -I"$rdp/util" -I"$rdp/volk" \
-        -I"$rdp/vulkan-headers/include" -I"$fg" "$here/glue_test.cpp" "$fg/ps5_compute_fx.cpp" $granite "$work/volk.o" \
-        -o "$work/glue_test" -ldl -lpthread
-    for size in "1280 480" "5120 1920"; do
-        # shellcheck disable=SC2086
-        VK_ICD_FILENAMES=$icd VK_DRIVER_FILES=$icd ASAN_OPTIONS=detect_leaks=0 "$work/glue_test" $size | grep -v '^\['
+        -I"$rdp/vulkan-headers/include" -I"$fg" -I"$mh/include" "$here/glue_test.cpp" "$fg/ps5_compute_fx.cpp" $granite "$work/volk.o" \
+        "$work"/mh_*.o -o "$work/glue_test" -ldl -lpthread
+    for method in mihawkgen flow; do
+        for size in "1280 480" "5120 1920"; do
+            # shellcheck disable=SC2086
+            PSGOPHER_FRAMEGEN_METHOD=$method VK_ICD_FILENAMES=$icd VK_DRIVER_FILES=$icd ASAN_OPTIONS=detect_leaks=0 \
+                "$work/glue_test" $size | grep -v '^\['
+        done
     done
 fi

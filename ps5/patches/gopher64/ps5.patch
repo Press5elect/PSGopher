@@ -50,7 +50,7 @@ index cdbc25b..e56a765 100644
  inherits = "release"
  debug = true
 diff --git a/build.rs b/build.rs
-index d4bd4a1..a6346d9 100644
+index d4bd4a1..3ad94a6 100644
 --- a/build.rs
 +++ b/build.rs
 @@ -1,4 +1,22 @@
@@ -92,7 +92,7 @@ index d4bd4a1..a6346d9 100644
  
      let mut retroachievements_build = cc::Build::new();
      retroachievements_build
-@@ -129,6 +142,22 @@ fn main() {
+@@ -129,6 +142,48 @@ fn main() {
          panic!("unknown arch")
      };
  
@@ -109,13 +109,39 @@ index d4bd4a1..a6346d9 100644
 +            .define("PSGOPHER_FRAMEGEN", None)
 +            .define("PS5_COMPUTE_FX_VOLK", None)
 +            .include(&dir)
++            .include(format!("{dir}/third_party/mihawkgen/include"))
 +            .file(format!("{dir}/ps5_compute_fx.cpp"));
++        // MihawkGen (Mihawk's, by way of Crux2): its sources see volk's declarations first, and its
++        // network is assembled in from its file
++        let mihawk = format!("{dir}/third_party/mihawkgen");
++        let mut mihawk_build = cc::Build::new();
++        mihawk_build
++            .cpp(true)
++            .std("c++20")
++            .warnings(false)
++            .flag("-include")
++            .flag("volk.h")
++            .include("parallel-rdp/parallel-rdp-standalone/volk")
++            .include("parallel-rdp/parallel-rdp-standalone/vulkan-headers/include")
++            .include(format!("{mihawk}/include"))
++            .include(format!("{mihawk}/src"))
++            .define("MIHAWKGEN_MODEL_PATH", Some(format!("\"{mihawk}/model/network.fgw\"").as_str()))
++            .file(format!("{mihawk}/src/fg_common.cpp"))
++            .file(format!("{mihawk}/src/fg_neural.cpp"))
++            .file(format!("{mihawk}/src/fg_splat.cpp"))
++            .file(format!("{mihawk}/src/fg_vulkan.cpp"))
++            .file(format!("{dir}/psgopher_mihawkgen_model.cpp"))
++            .flag(opt_flag);
++        if std::env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("sie") {
++            mihawk_build.flag("-fno-omit-frame-pointer");
++        }
++        mihawk_build.compile("psgopher_mihawkgen");
 +    }
 +
      volk_build.flag(opt_flag);
      rdp_build.flag(opt_flag);
      simd_build.flag(opt_flag);
-@@ -163,6 +192,10 @@ fn main() {
+@@ -163,6 +218,10 @@ fn main() {
      rdp_build.compile("parallel-rdp");
      retroachievements_build.compile("retroachievements");
  
@@ -126,7 +152,7 @@ index d4bd4a1..a6346d9 100644
      let out_path = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
  
      let mut retroachievements_builder = bindgen::Builder::default()
-@@ -211,8 +244,12 @@ fn main() {
+@@ -211,8 +270,12 @@ fn main() {
          .allowlist_function("rdp_onscreen_message")
          .allowlist_function("rdp_check_callback")
          .allowlist_function("rdp_check_rdram")
@@ -139,7 +165,7 @@ index d4bd4a1..a6346d9 100644
          .allowlist_function("rdp_load_state")
          .allowlist_function("rdp_idle")
          .allowlist_function("rdp_set_fps")
-@@ -315,3 +352,52 @@ fn main() {
+@@ -315,3 +378,52 @@ fn main() {
          println!("cargo:rustc-cfg=ra_hardcore_enabled");
      }
  }

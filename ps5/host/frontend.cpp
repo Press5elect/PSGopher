@@ -1857,8 +1857,11 @@ void Frontend::bench(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f
 		s.rows.push_back(field_row("frame_generation", "Frame Generation",
 		                           "Creates the pictures between those of a game that draws 30 or 20 a second, so that movement is smooth at 60. Everything is shown one refresh later while it works, and fast movement can leave a faint double image.",
 		                           { { "Off", 0 }, { "On", 1 } }, 0));
+		s.rows.push_back(field_row("frame_generation_method", "Frame Generation Method",
+		                           "Selects how the pictures between are made. MihawkGen uses a small trained network that looks at the two pictures and leaves still parts untouched. Optical Flow searches where each part moved, and can tear things that move in front of others.",
+		                           { { "MihawkGen", 0 }, { "Optical Flow", 1 } }, 0));
 		s.rows.push_back(field_row("frame_generation_quality", "Frame Generation Quality",
-		                           "Selects how closely frame generation looks at the picture. Performance searches a smaller copy and costs the least; Best searches a larger copy and follows small movement better.",
+		                           "Selects how closely Optical Flow looks at the picture. Performance searches a smaller copy and costs the least; Best searches a larger copy and follows small movement better.",
 		                           { { "Performance", 0 }, { "Balanced", 1 }, { "Best", 2 } }, 1));
 		s.rows.push_back(field_row("vi_bilinear", "VI Bilinear", "Selects whether the video interface smooths the picture as it scales it, as the N64 does. Auto turns the smoothing off at 4x and 8x, where the larger picture is smooth already, and leaves it on at 1x and 2x.",
 		                           { { "Auto", 0 }, { "On", 1 }, { "Off", 2 } }, 0));

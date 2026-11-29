@@ -4,6 +4,13 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
+- Added: **Frame Generation Method** (BENCH > Video): **MihawkGen** (Mihawk's trained network, by way of
+  Crux2; the default) or Optical Flow (AMD FSR 3's, as before). On a probe of `NSME` with much movement,
+  each picture made from the one before and the one after and compared with the real one: MihawkGen
+  38.5 dB (22.9 where it moved), Optical Flow 37.4 (21.8), the two mixed 36.8 (19.3); Optical Flow tore
+  things moving in front of others (the double images and fragments seen on the console), MihawkGen
+  did not. Measured with the lockstep harness's new renderer (`LOCKSTEP_RENDER=1`: parallel-rdp on the
+  PC, the game's own pictures from a savestate) and `computefx_test --eval`.
 - Changed: Frame Generation shimmers much less: where the two pictures barely differ around a pixel
   and the motion found there is two pixels at most, the pixel is the two mixed where it is, not
   fetched from where the flow's false motion in dither and fine texture puts it (a still textured

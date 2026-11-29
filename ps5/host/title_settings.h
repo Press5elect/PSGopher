@@ -42,6 +42,7 @@ struct TitleSettings {
 	                             // 3 bicubic (Catmull-Rom), 4 lanczos (3 lobes, anti-ringing)
 	int postAa{ 0 };             // post anti-aliasing at the screen's resolution (PSGOPHER_POST_AA): 0 off, 1 FXAA
 	int frameGen{ 0 };           // frame generation (Crux2's, FSR 3 optical flow): 0 off, 1 on (PSGOPHER_FRAMEGEN_MODE)
+	int frameGenMethod{ 0 };     // 0 MihawkGen (Mihawk's trained network), 1 AMD FSR 3 optical flow (PSGOPHER_FRAMEGEN_METHOD)
 	int frameGenQuality{ 1 };    // 0 performance, 1 balanced, 2 best (PSGOPHER_FRAMEGEN_QUALITY)
 	int sharpening{ 0 };         // sharpening, FidelityFX CAS (PSGOPHER_SHARPENING): 0 off, 1 low, 2 medium, 3 high
 	int viBilinear{ 0 };         // the video interface's bilinear scaling (PSGOPHER_VI_BILINEAR): 0 auto (off from 4x up), 1 on, 2 off

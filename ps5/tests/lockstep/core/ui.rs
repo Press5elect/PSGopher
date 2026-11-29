@@ -363,7 +363,20 @@ pub mod video {
     }
     pub fn close(_ui: &ui::Ui) {}
     pub fn update_screen() {}
-    pub fn render_frame() {}
+    /// The harness's renderer (harness/src/render.cpp, `lockstep render`), when set: 0 none. Its
+    /// four calls: RDRAM at the RDP's start (pointer, bytes), each RDP command (words, count), each VI
+    /// register written (register, value), each VI's frame.
+    pub static RENDER_INIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    pub static RENDER_COMMAND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    pub static RENDER_VI: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    pub static RENDER_FRAME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    pub fn render_frame() {
+        let hook = RENDER_FRAME.load(std::sync::atomic::Ordering::Relaxed);
+        if hook != 0 {
+            let hook: extern "C" fn() = unsafe { std::mem::transmute(hook) };
+            hook()
+        }
+    }
     pub fn state_size() -> usize {
         0
     }
@@ -377,7 +390,13 @@ pub mod video {
         crate::lockstep_hook::call(device, crate::lockstep_hook::Point::Vi);
         (false, false)
     }
-    pub fn set_register(_reg: u32, _value: u32) {}
+    pub fn set_register(reg: u32, value: u32) {
+        let hook = RENDER_VI.load(std::sync::atomic::Ordering::Relaxed);
+        if hook != 0 {
+            let hook: extern "C" fn(u32, u32) = unsafe { std::mem::transmute(hook) };
+            hook(reg, value)
+        }
+    }
     pub fn process_rdp_list(now: u64) -> u64 {
         super::rdp_model::process_commands(now)
     }
@@ -476,6 +495,11 @@ mod rdp_model {
             scissor_field: false,
             scissor_keep_odd: false,
         };
+        let hook = super::video::RENDER_INIT.load(std::sync::atomic::Ordering::Relaxed);
+        if hook != 0 {
+            let hook: extern "C" fn(*const u8, usize) = unsafe { std::mem::transmute(hook) };
+            hook(device.rdram.mem.as_ptr(), device.rdram.mem.len())
+        }
         STATE.with(|s| *s.borrow_mut() = Some(state));
     }
 
@@ -636,6 +660,11 @@ mod rdp_model {
                     st.dpc.add(device::rdp::DPC_CURRENT_REG).write(e);
                 }
                 return interrupt_timer;
+            }
+            let hook = super::video::RENDER_COMMAND.load(std::sync::atomic::Ordering::Relaxed);
+            if hook != 0 {
+                let hook: extern "C" fn(*const u32, u32) = unsafe { std::mem::transmute(hook) };
+                hook(st.cmd_data[at..].as_ptr(), (cmd_length * 2) as u32)
             }
             if (0x26..=0x29).contains(&command) {
                 st.add_busy(SYNC_CLOCKS);

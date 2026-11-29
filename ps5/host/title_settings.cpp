@@ -104,6 +104,8 @@ void TitleSettings::load()
 			postAa = !strcmp(value, "fxaa") ? 1 : 0;
 		else if (!strcmp(key, "frame_generation"))
 			frameGen = !strcmp(value, "on") ? 1 : 0;
+		else if (!strcmp(key, "frame_generation_method"))
+			frameGenMethod = !strcmp(value, "flow") ? 1 : 0;
 		else if (!strcmp(key, "frame_generation_quality"))
 			frameGenQuality = !strcmp(value, "performance") ? 0 : !strcmp(value, "best") ? 2 : 1;
 		else if (!strcmp(key, "sharpening"))
@@ -340,10 +342,12 @@ bool TitleSettings::save() const
 		         "# frame_generation: off or on (Crux2's: pictures made between a 30 or 20 a second game's own, by AMD FSR 3's\n"
 		         "# optical flow and Crux2's passes; everything is shown a VI later while it makes them)\n"
 		         "frame_generation = %s\n"
-		         "# frame_generation_quality: performance, balanced or best (the size the motion is searched at)\n"
+		         "# frame_generation_method: mihawkgen (Mihawk's trained network) or flow (AMD FSR 3's optical flow)\n"
+		         "frame_generation_method = %s\n"
+		         "# frame_generation_quality: performance, balanced or best (the optical flow's: the size the motion is searched at)\n"
 		         "frame_generation_quality = %s\n",
 		         postAa == 1 ? "fxaa" : "off", kSharpeningWords[std::clamp(sharpening, 0, 3)], frameGen ? "on" : "off",
-		         frameGenQuality == 0 ? "performance" : frameGenQuality == 2 ? "best" : "balanced");
+		         frameGenMethod == 1 ? "flow" : "mihawkgen", frameGenQuality == 0 ? "performance" : frameGenQuality == 2 ? "best" : "balanced");
 	}
 	/* one write of a small file, beside it first */
 	const std::string path = file.empty() ? kTitleSettingsFile : file;
@@ -384,6 +388,8 @@ const Field kFields[] = {
 	{ "final_filter", [](const TitleSettings &t) -> int64_t { return t.finalFilter; }, [](TitleSettings &t, int64_t v) { t.finalFilter = (int)std::clamp<int64_t>(v, 0, 4); } },
 	{ "post_aa", [](const TitleSettings &t) -> int64_t { return t.postAa; }, [](TitleSettings &t, int64_t v) { t.postAa = v == 1 ? 1 : 0; } },
 	{ "frame_generation", [](const TitleSettings &t) -> int64_t { return t.frameGen; }, [](TitleSettings &t, int64_t v) { t.frameGen = v ? 1 : 0; } },
+	{ "frame_generation_method", [](const TitleSettings &t) -> int64_t { return t.frameGenMethod; },
+	  [](TitleSettings &t, int64_t v) { t.frameGenMethod = v == 1 ? 1 : 0; } },
 	{ "frame_generation_quality", [](const TitleSettings &t) -> int64_t { return t.frameGenQuality; },
 	  [](TitleSettings &t, int64_t v) { t.frameGenQuality = (int)std::clamp<int64_t>(v, 0, 2); } },
 	{ "sharpening", [](const TitleSettings &t) -> int64_t { return t.sharpening; }, [](TitleSettings &t, int64_t v) { t.sharpening = (int)std::clamp<int64_t>(v, 0, 3); } },
@@ -482,6 +488,7 @@ void TitleSettings::applyHdr() const
 	setenv("PSGOPHER_FINAL_FILTER", kFinalFilterWords[std::clamp(finalFilter, 0, 4)], 1);
 	setenv("PSGOPHER_POST_AA", postAa == 1 ? "fxaa" : "off", 1);
 	setenv("PSGOPHER_FRAMEGEN_MODE", frameGen ? "on" : "off", 1);
+	setenv("PSGOPHER_FRAMEGEN_METHOD", frameGenMethod == 1 ? "flow" : "mihawkgen", 1);
 	setenv("PSGOPHER_FRAMEGEN_QUALITY", frameGenQuality == 0 ? "performance" : frameGenQuality == 2 ? "best" : "balanced", 1);
 	{
 		static const char *const kSharpeningWords[] = { "off", "low", "medium", "high" };

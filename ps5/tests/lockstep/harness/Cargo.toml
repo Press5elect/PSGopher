@@ -12,3 +12,6 @@ path = "src/main.rs"
 [dependencies]
 original = { package = "lockstep-core-original", path = "../core-original" }
 candidate = { package = "lockstep-core-candidate", path = "../core-candidate" }
+
+[build-dependencies]
+cc = "1"

@@ -10,6 +10,9 @@
 #pragma once
 #include "ps5_compute_fx.h"
 #include "ps5_framegen_pacer.h"
+#include "framegen.h" // MihawkGen (third_party/mihawkgen)
+
+const void *psgopher_mihawkgen_network(size_t *size); // (psgopher_mihawkgen_model.cpp)
 // Frame generation (BENCH > Video, Frame Generation; off by default: PSGOPHER_FRAMEGEN_MODE).
 // Crux2's (Press5elect): a game that draws 30 (or 20) pictures a second shows each for two (or
 // three) VIs, and the repeats are replaced by pictures made between the last two new ones by
@@ -21,6 +24,14 @@ static struct {
   bool on = false;
   PS5ComputeFX::Quality quality = PS5ComputeFX::Quality::Balanced;
   PS5ComputeFX::OpticalFlowFG flow;
+  // the method: 0 MihawkGen (Mihawk's trained network, the default), 1 AMD FSR 3's optical flow
+  // and Crux2's passes. On a probe of a 30 a second game with much movement, each picture made
+  // from the one before and the one after against the real one: MihawkGen 38.5 dB (22.9 where it
+  // moved), the optical flow 37.4 (21.8), the two mixed 36.8 (19.3); the flow tore moving things
+  // in front of others where MihawkGen did not (ps5/tests/framegen, `--eval`).
+  int method = 0;
+  fg_context *mihawk = nullptr;
+  uint32_t mihawk_slots = 1;
   bool failed = false;
   PS5FrameGen::Pacer pacer;
   Vulkan::ImageHandle frames[2]; // copies of the last two new pictures
@@ -40,6 +51,7 @@ static struct {
 // the settings (rdp_init, with its word() reader)
 template <typename Word> static void psgopher_framegen_settings(Word word) {
     psg_fg.on = !strcmp(word("PSGOPHER_FRAMEGEN_MODE", "off"), "on");
+    psg_fg.method = !strcmp(word("PSGOPHER_FRAMEGEN_METHOD", "mihawkgen"), "flow") ? 1 : 0;
     const char *q = word("PSGOPHER_FRAMEGEN_QUALITY", "balanced");
     psg_fg.quality = !strcmp(q, "performance") ? PS5ComputeFX::Quality::Performance
                      : !strcmp(q, "best")      ? PS5ComputeFX::Quality::Best
@@ -47,10 +59,13 @@ template <typename Word> static void psgopher_framegen_settings(Word word) {
     psg_fg.failed = false;
     psg_fg.said = ~0u;
     psg_fg.says = 0;
-    psgopher_say("video: frame generation %s", psg_fg.on ? (q[0] == 'p' ? "on (Crux2's: FSR 3 optical flow, performance)"
-                                                           : q[0] == 'b' && q[1] == 'e' ? "on (Crux2's: FSR 3 optical flow, best)"
-                                                                         : "on (Crux2's: FSR 3 optical flow, balanced)")
-                                                  : "off");
+    if (!psg_fg.on)
+      psgopher_say("video: frame generation off");
+    else if (psg_fg.method == 0)
+      psgopher_say("video: frame generation on (MihawkGen: Mihawk's trained network)");
+    else
+      psgopher_say("video: frame generation on (AMD FSR 3 optical flow and Crux2's passes, %s)",
+                   q[0] == 'p' ? "performance" : q[0] == 'b' && q[1] == 'e' ? "best" : "balanced");
 }
 
 // a plain 2D view of a Granite image, for the module (VK_NULL_HANDLE when it cannot be made)
@@ -86,9 +101,12 @@ static void psgopher_framegen_free_images() {
 }
 
 static void psgopher_framegen_release() {
-  if (psg_fg.flow.IsCreated()) {
+  if (psg_fg.flow.IsCreated() || psg_fg.mihawk) {
     psgopher_framegen_wait_idle();
     psg_fg.flow.Destroy();
+    if (psg_fg.mihawk)
+      fg_context_destroy(psg_fg.mihawk);
+    psg_fg.mihawk = nullptr;
   }
   psgopher_framegen_free_images();
   psg_fg.count = 0;
@@ -116,6 +134,9 @@ static Vulkan::ImageHandle psgopher_framegen(Vulkan::Device &device, Vulkan::Ima
     // another size (a new video mode): what was kept is of no use, the flow is made again
     device.wait_idle();
     psg_fg.flow.Destroy();
+    if (psg_fg.mihawk)
+      fg_context_destroy(psg_fg.mihawk);
+    psg_fg.mihawk = nullptr;
     psgopher_framegen_free_images();
     psg_fg.count = 0;
     psg_fg.pacer.Reset();
@@ -142,12 +163,43 @@ static Vulkan::ImageHandle psgopher_framegen(Vulkan::Device &device, Vulkan::Ima
     d.device = device.get_device();
     d.framesInFlight = std::max(3u, device.get_num_frame_contexts());
     if (!psg_fg.frames[0] || !psg_fg.frames[1] || !psg_fg.out || !psg_fg.frame_views[0] || !psg_fg.frame_views[1] ||
-        !psg_fg.out_view ||
-        !psg_fg.flow.Create(d, w, h, VK_FORMAT_R8G8B8A8_UNORM, psg_fg.quality)) {
+        !psg_fg.out_view) {
+      psgopher_say("video: frame generation could not be made (its images): off");
+      psg_fg.failed = true;
+      return image;
+    }
+    if (psg_fg.method == 0) {
+      fg_create_info ci = {};
+      ci.device = device.get_device();
+      ci.physical_device = device.get_physical_device();
+      ci.width = w;
+      ci.height = h;
+      ci.slots = std::min(8u, d.framesInFlight);
+      ci.output_format = VK_FORMAT_R8G8B8A8_UNORM;
+      char error[256] = {};
+      size_t bytes = 0;
+      const void *network = psgopher_mihawkgen_network(&bytes);
+      VkResult r = fg_context_create(&ci, &psg_fg.mihawk, error, sizeof(error));
+      if (r == VK_SUCCESS)
+        r = fg_context_load_network(psg_fg.mihawk, network, bytes, error, sizeof(error));
+      if (r != VK_SUCCESS || !fg_method_available(psg_fg.mihawk, FG_METHOD_NEURAL)) {
+        psgopher_say("video: frame generation: MihawkGen could not be made (%s, %d): the optical flow makes the pictures",
+                     error, int(r));
+        if (psg_fg.mihawk)
+          fg_context_destroy(psg_fg.mihawk);
+        psg_fg.mihawk = nullptr;
+        psg_fg.method = 1;
+      } else {
+        psg_fg.mihawk_slots = ci.slots;
+        psgopher_say("video: frame generation works on %ux%u (MihawkGen: its network, %zu bytes)", w, h, bytes);
+      }
+    }
+    if (psg_fg.method == 1 && !psg_fg.flow.Create(d, w, h, VK_FORMAT_R8G8B8A8_UNORM, psg_fg.quality)) {
       psgopher_say("video: frame generation could not be made (%s): off", psg_fg.flow.LastError());
       psg_fg.failed = true;
       return image;
     }
+    if (psg_fg.method == 1)
     psgopher_say("video: frame generation works on %ux%u (the flow at %ux%u, %u levels, %.1f MB)", w, h,
                  psg_fg.flow.FlowWidth(), psg_fg.flow.FlowHeight(), psg_fg.flow.Levels(),
                  double(psg_fg.flow.MemoryBytes()) / 1048576.0);
@@ -200,7 +252,27 @@ static Vulkan::ImageHandle psgopher_framegen(Vulkan::Device &device, Vulkan::Ima
       in.output = psg_fg.out_view;
       in.t = t;
       in.showCurrentOnCut = true;
-      if (psg_fg.flow.Record(cmd->get_command_buffer(), in)) {
+      bool recorded;
+      if (psg_fg.mihawk) {
+        // MihawkGen: its inputs read-only (they are), the output GENERAL with the writes before it
+        // visible (the barrier above); its own passes' barriers are its own, the output's writes made
+        // visible to the presentation's read here
+        fg_frame_pair pair = {};
+        pair.prev_color = in.previous;
+        pair.next_color = in.current;
+        pair.t = std::clamp(t, 0.01f, 0.99f);
+        fg_record_generate(psg_fg.mihawk, cmd->get_command_buffer(), uint32_t(psg_fg.made % psg_fg.mihawk_slots),
+                           FG_METHOD_NEURAL, &pair, in.output);
+        cmd->image_barrier(*psg_fg.out, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                           VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                               VK_PIPELINE_STAGE_2_COPY_BIT,
+                           VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
+        recorded = true;
+      } else {
+        recorded = psg_fg.flow.Record(cmd->get_command_buffer(), in);
+      }
+      if (recorded) {
         psg_fg.out_written = true;
         psg_fg.made++;
         shown = psg_fg.out;
