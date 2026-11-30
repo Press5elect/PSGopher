@@ -219,7 +219,7 @@ index d4bd4a1..3ad94a6 100644
 +    println!("cargo::rustc-cfg=psgopher_rsp_jit");
 +}
 diff --git a/parallel-rdp/interface.cpp b/parallel-rdp/interface.cpp
-index b741e0d..59f231b 100644
+index b741e0d..4416a91 100644
 --- a/parallel-rdp/interface.cpp
 +++ b/parallel-rdp/interface.cpp
 @@ -20,6 +20,124 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
@@ -462,7 +462,7 @@ index b741e0d..59f231b 100644
      default:
        break;
      }
-@@ -459,6 +678,65 @@ JoystickEvent get_joystick_event() {
+@@ -459,6 +678,68 @@ JoystickEvent get_joystick_event() {
  
  void rdp_idle() { processor->idle(); }
  
@@ -478,7 +478,10 @@ index b741e0d..59f231b 100644
 +    return v[0] == '1';
 +  };
 +  psg_rdp_instant = !strcmp(word("PSGOPHER_RDP_TIMING", "accurate"), "instant");
-+  psgopher_say("rdp: timing %s", psg_rdp_instant ? "instant (drawing takes no emulated time)" : "accurate (Gopher64's model of the RDP's speed)");
++  psgopher_say("rdp: timing %s", psg_rdp_instant ? "instant (drawing takes no emulated time)"
++                                 : !strcmp(word("PSGOPHER_RDP_TIMING", "accurate"), "detailed")
++                                     ? "detailed (PSGopher's model of the RDP's memory traffic, fitted to hardware measurements)"
++                                     : "accurate (Gopher64's model of the RDP's time)");
 +  const char *filter = word("PSGOPHER_FINAL_FILTER", "sharp");
 +  psg_picture.final_filter = !strcmp(filter, "bilinear") ? 1 : !strcmp(filter, "nearest") ? 2 : !strcmp(filter, "bicubic") ? 3
 +                            : !strcmp(filter, "lanczos") ? 4 : 0;
@@ -528,7 +531,7 @@ index b741e0d..59f231b 100644
  static void rdp_new_processor() {
    RDP::CommandProcessorFlags flags =
        RDP::COMMAND_PROCESSOR_FLAG_HOST_VISIBLE_HIDDEN_RDRAM_BIT |
-@@ -480,6 +758,14 @@ static void rdp_new_processor() {
+@@ -480,6 +761,14 @@ static void rdp_new_processor() {
    processor = new RDP::CommandProcessor(wsi->get_device(), gfx_info.RDRAM, 0,
                                          gfx_info.RDRAM_SIZE,
                                          gfx_info.RDRAM_SIZE / 2, flags);
@@ -543,7 +546,7 @@ index b741e0d..59f231b 100644
    g_tmem = processor->get_tmem();
    if (!g_tmem) {
      LOGE("Failed to get tmem\n");
-@@ -496,6 +782,28 @@ static void rdp_new_processor() {
+@@ -496,6 +785,28 @@ static void rdp_new_processor() {
  
    synchronous_rdram_uploads =
        single_threaded && !processor->is_rdram_host_coherent();
@@ -572,7 +575,7 @@ index b741e0d..59f231b 100644
    // Staging uploads that run on this thread cannot race CPU writes, so track
    // the blocks the GPU may write within each readback page in that mode.
    rdram_tracker.reset(gfx_info.RDRAM_SIZE,
-@@ -547,10 +855,24 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+@@ -547,10 +858,24 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
    }
  
    gfx_info = _gfx_info;
@@ -597,7 +600,7 @@ index b741e0d..59f231b 100644
    } else {
      fragment_spirv = plain_fragment_spirv;
      fragment_size = sizeof(plain_fragment_spirv);
-@@ -575,13 +897,29 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+@@ -575,13 +900,29 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
      rdp_close();
      return false;
    }
@@ -627,7 +630,7 @@ index b741e0d..59f231b 100644
  
    if (!processor->device_is_supported()) {
      LOGE("Failed to init parallel-rdp processor.\n");
-@@ -606,6 +944,16 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+@@ -606,6 +947,16 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
  
    callback.emu_running = true;
    callback.enable_speedlimiter = true;
@@ -644,7 +647,7 @@ index b741e0d..59f231b 100644
    callback.paused = false;
    callback.save_state_slot = save_state_slot;
    crop_letterbox = false;
-@@ -642,6 +990,14 @@ void rdp_close() {
+@@ -642,6 +993,14 @@ void rdp_close() {
      TTF_CloseFont(achievement_challenge_indicator_font);
      achievement_challenge_indicator_font = nullptr;
    }
@@ -659,7 +662,7 @@ index b741e0d..59f231b 100644
    if (processor) {
      delete processor;
      processor = nullptr;
-@@ -733,9 +1089,400 @@ static uint32_t pop_message_callback(void *userdata, SDL_TimerID timerID,
+@@ -733,9 +1092,400 @@ static uint32_t pop_message_callback(void *userdata, SDL_TimerID timerID,
    return 0;
  }
  
@@ -1060,7 +1063,7 @@ index b741e0d..59f231b 100644
    options.blend_previous_frame = !gfx_info.ssaa;
    options.upscale_deinterlacing = gfx_info.ssaa;
    if (gfx_info.ssaa) {
-@@ -754,6 +1501,7 @@ static void render_frame(Vulkan::Device &device) {
+@@ -754,6 +1504,7 @@ static void render_frame(Vulkan::Device &device) {
        break;
      }
    }
@@ -1068,7 +1071,7 @@ index b741e0d..59f231b 100644
  
    if (crop_letterbox && gfx_info.widescreen) {
      options.crop_rect.enable = true;
-@@ -765,8 +1513,28 @@ static void render_frame(Vulkan::Device &device) {
+@@ -765,8 +1516,28 @@ static void render_frame(Vulkan::Device &device) {
        options.crop_rect.bottom = 30;
      }
    }
@@ -1097,7 +1100,7 @@ index b741e0d..59f231b 100644
  
    Vulkan::ResourceLayout vertex_layout = {};
    Vulkan::ResourceLayout fragment_layout = {};
-@@ -776,16 +1544,107 @@ static void render_frame(Vulkan::Device &device) {
+@@ -776,16 +1547,107 @@ static void render_frame(Vulkan::Device &device) {
      fragment_layout.push_constant_size = sizeof(Push);
  
    // This request is cached.
@@ -1205,7 +1208,7 @@ index b741e0d..59f231b 100644
  
      cmd->set_program(program);
  
-@@ -800,7 +1659,11 @@ static void render_frame(Vulkan::Device &device) {
+@@ -800,7 +1662,11 @@ static void render_frame(Vulkan::Device &device) {
      if (image) {
        calculate_viewport(&vp.x, &vp.y, &vp.width, &vp.height,
                           image->get_height() /
@@ -1217,7 +1220,7 @@ index b741e0d..59f231b 100644
  
        if (gfx_info.crt) {
          // Set shader parameters
-@@ -813,13 +1676,39 @@ static void render_frame(Vulkan::Device &device) {
+@@ -813,13 +1679,39 @@ static void render_frame(Vulkan::Device &device) {
          cmd->push_constants(&push, 0, sizeof(push));
        }
  
@@ -1243,7 +1246,7 @@ index b741e0d..59f231b 100644
        // Draws fullscreen quad using oversized triangle.
        cmd->draw(3);
 +#endif
-     }
++    }
 +#ifdef PSGOPHER
 +    if (hdr10) { // the messages into their own layer
 +      cmd->end_render_pass();
@@ -1252,12 +1255,12 @@ index b741e0d..59f231b 100644
 +      cmd->set_opaque_state();
 +      cmd->set_depth_test(false, false);
 +      cmd->set_cull_mode(VK_CULL_MODE_NONE);
-+    }
+     }
 +#endif
      if (!messages.empty()) {
        Message *message = &messages.front();
        if (!message->image) {
-@@ -846,17 +1735,52 @@ static void render_frame(Vulkan::Device &device) {
+@@ -846,17 +1738,52 @@ static void render_frame(Vulkan::Device &device) {
      if (messages.empty() && display_fps && fps_image) {
        draw_fps(cmd, vp);
      }
@@ -1310,7 +1313,7 @@ index b741e0d..59f231b 100644
    auto &device = wsi->get_device();
    render_frame(device);
  }
-@@ -870,9 +1794,53 @@ void rdp_update_screen() {
+@@ -870,9 +1797,53 @@ void rdp_update_screen() {
    void *android_pointer = SDL_GetPointerProperty(
        props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
    if (android_pointer && wsi_platform->is_surface_valid()) {
@@ -1364,7 +1367,7 @@ index b741e0d..59f231b 100644
  #ifdef __ANDROID__
    } else {
      SDL_PumpEvents();
-@@ -904,9 +1872,15 @@ void rdp_check_rdram(uint32_t address, uint32_t length, bool write) {
+@@ -904,9 +1875,15 @@ void rdp_check_rdram(uint32_t address, uint32_t length, bool write) {
    if (stamp <= completed)
      return;
    // Signal the queued commands if they haven't been submitted yet.
@@ -1380,7 +1383,7 @@ index b741e0d..59f231b 100644
  }
  
  size_t rdp_state_size() {
-@@ -933,6 +1907,56 @@ void rdp_save_state(uint8_t *state) {
+@@ -933,6 +1910,56 @@ void rdp_save_state(uint8_t *state) {
           &snapshot, sizeof(snapshot));
  }
  
@@ -1437,7 +1440,7 @@ index b741e0d..59f231b 100644
  void rdp_load_state(GFX_INFO _gfx_info, const uint8_t *state,
                      size_t state_size) {
    gfx_info = _gfx_info;
-@@ -956,6 +1980,11 @@ void rdp_load_state(GFX_INFO _gfx_info, const uint8_t *state,
+@@ -956,6 +1983,11 @@ void rdp_load_state(GFX_INFO _gfx_info, const uint8_t *state,
               processor->get_hidden_rdram_size(),
           sizeof(snapshot));
    processor->load_render_state(snapshot);
@@ -1449,7 +1452,7 @@ index b741e0d..59f231b 100644
  }
  
  static void push_onscreen_message(void *data) {
-@@ -987,8 +2016,12 @@ static const uint64_t RDP_SCANLINE_CLOCKS = 16;
+@@ -987,8 +2019,12 @@ static const uint64_t RDP_SCANLINE_CLOCKS = 16;
  static const uint64_t RDP_SYNC_CLOCKS = 50;
  
  // RDP clocks (62.5 MHz) to CPU cycles (93.75 MHz)
@@ -1463,31 +1466,141 @@ index b741e0d..59f231b 100644
  }
  
  static uint64_t rdp_pixel_clocks(uint64_t pixels) {
-@@ -1075,51 +2108,10 @@ void rdp_translate_busy_until(uint64_t old_count, uint64_t new_count) {
-   rdp_device.busy_until = new_count + remaining;
+@@ -1068,58 +2104,209 @@ static uint64_t rdp_triangle_pixels(const uint32_t *cmd) {
+   return uint64_t(width) * rdp_scissor_rows(top, bottom) / 2;
+ }
+ 
+-// keep busy_until relative to COUNT when the CPU rewrites COUNT
+-void rdp_translate_busy_until(uint64_t old_count, uint64_t new_count) {
+-  uint64_t remaining =
+-      rdp_device.busy_until > old_count ? rdp_device.busy_until - old_count : 0;
+-  rdp_device.busy_until = new_count + remaining;
++// PSGopher: RDP Timing "detailed" (PSGOPHER_RDP_TIMING=detailed; off by default, Accurate above stays
++// the default and is not changed by it). PSGopher's own per-scanline model, written from the facts in
++// n64emu's research notes (rdp_timing/RDP_TIMING_RESEARCH.txt; no code taken from it). Each span is
++//   15 startup + max(memory, pixels),  memory = 64-bit words moved per enabled stream (colour write,
++//   colour read, Z read, Z write, each counting the span's alignment) + 5 per stream per 8-pixel
++//   buffer + a read turnaround per buffer when anything is read; pixels = width x (cycle type + 1);
++// fill: the 64-bit words touched (a partial word is not shared between scanlines); copy: the larger of
++// those words and 4 16-bit (2 32-bit) texels per clock. Every command also costs 1 clock per 64-bit
++// word delivered; syncs add their drain. No VI contention, RDRAM row/bank switches, alpha/Z rejection,
++// atomic-primitive or short-span transients (the notes give no hardware measurement for those).
++//
++// Where the numbers come from. Hardware-measured: Thar0's RDP timing tests (a 320x240 RGBA16
++// rectangle, VI off, no Z, the PIPE mean of 1000 runs, 62,500 clocks a millisecond, as cited by the
++// notes): one-cycle, image read off 1.2880889 ms = 80,506 clocks (335.4 a scanline); image read on
++// 2.6172602 ms = 163,579 (681.6 a scanline); two-cycle off 2.5183484 ms = 157,397; two-cycle on
++// 2.5934009 ms = 162,088. Fitted to those: the 15-clock startup (335.4 - 320 pixels), the 5 clocks a
++// stream a buffer (the notes' aggregate estimate, "checked against the Thar0 rectangle data", not a
++// measured RDRAM latency) and the 2.66-clock read turnaround (the remainder of the image-read row:
++// 681.6 = 15 + 160 words + 40 buffers x (2 x 5 + 2.66)). This model gives 80,400 / 163,575 / 157,200
++// / 163,575 for the four (-0.1% / -0.0% / -0.1% / +0.9%). Not measured, from the notes' description:
++// the Z streams' costs (the same per-word and per-buffer terms as colour), fill and copy throughput,
++// 1 clock per command word, SyncLoad 25 / SyncPipe 50 / SyncTile 33 / SyncFull 0 (n64emu's values),
++// the texture loads (one TMEM word or palette entry a clock, 5 clocks a row). Triangles: Y s11.2;
++// X starts sign-extended from 28 bits and slopes from 30, as parallel-rdp decodes them
++// (rdp_device.cpp), each scanline's span the union of its four sub-scanlines' edges.
++// Work is kept in 1/256 clocks and the fraction of a CPU cycle carried from command to command.
++static bool psg_rdp_detailed = false;
++static uint32_t psg_det_modes = 0; // SetOtherModes' second word: image read (bit 6), Z (2, 4, 5)
++static uint64_t psg_det_carry = 0; // CPU cycles in 1/512, below one
++static const uint64_t PSG_DET_Q = 256;                // 1/256 RDP clock
++static const uint64_t PSG_DET_SPAN_STARTUP = 15;      // fitted (Thar0 one-cycle, image read off)
++static const uint64_t PSG_DET_STREAM_BUFFER = 5;      // fitted (the notes' aggregate term)
++static const uint64_t PSG_DET_READ_TURN_Q = 682;      // 2.66 clocks; fitted (Thar0 image read on)
++static const uint64_t PSG_DET_LOAD_ROW = 5;           // not measured (the notes reuse the span setup)
++static const uint64_t PSG_DET_SYNC_LOAD = 25, PSG_DET_SYNC_PIPE = 50, PSG_DET_SYNC_TILE = 33; // the notes'
++
++static bool psg_rdp_timing_detailed() {
++  const char *v = getenv("PSGOPHER_RDP_TIMING");
++  return v && !strcmp(v, "detailed");
  }
  
 -uint64_t rdp_process_commands(uint64_t now) {
-+// the commands fetched into cmd_data, processed (rdp_process_commands, and PSGopher's
-+// rdp_process_words for a list a task on the RSP's worker copied)
-+static uint64_t rdp_run_fetched(uint64_t now) {
-   uint64_t interrupt_timer = 0;
--
+-  uint64_t interrupt_timer = 0;
++// q in 1/256 RDP clock -> CPU cycles (x 3/2), the remainder carried
++static void psg_det_add(uint64_t q) {
++  uint64_t cpu = q * 3 + psg_det_carry; // CPU cycles in 1/512
++  uint64_t cycles = cpu >> 9;
++  psg_det_carry = cpu & 511;
++  rdp_device.busy_until += cycles;
++  if (psgopher_emu_add)
++    psgopher_emu_add(0, cycles);
++}
+ 
 -  // the RDP starts on this batch once it has finished any earlier work
 -  if (rdp_device.busy_until < now)
 -    rdp_device.busy_until = now;
--
++static int64_t psg_det_sext(uint32_t v, int bits) {
++  return int64_t(int32_t(v << (32 - bits)) >> (32 - bits));
++}
+ 
 -  const uint32_t DP_CURRENT = *gfx_info.DPC_CURRENT_REG & 0x00FFFFF8;
 -  const uint32_t DP_END = *gfx_info.DPC_END_REG & 0x00FFFFF8;
--
++static bool psg_det_keeps_row(int32_t y) {
++  return !rdp_device.scissor_field || uint32_t(y & 1) == rdp_device.scissor_keep_odd;
++}
+ 
 -  int length = DP_END - DP_CURRENT;
 -  if (length <= 0)
 -    return interrupt_timer;
--
++// one scanline y, pixels [x0, x1) (scissored, x0 >= 0), in 1/256 clocks
++static uint64_t psg_det_span(int32_t y, int32_t x0, int32_t x1, bool has_z) {
++  if (x1 <= x0 || y < 0)
++    return 0;
++  const FrameBufferInfo &fb = rdp_device.frame_buffer_info;
++  const uint64_t pixels = uint64_t(x1 - x0);
++  const uint64_t bpp = 4u << fb.framebuffer_pixel_size; // bits
++  const uint64_t first = uint64_t(fb.framebuffer_address) * 8 +
++                         (uint64_t(y) * fb.framebuffer_width + uint64_t(x0)) * bpp;
++  const uint64_t cwords = ((first & 63) + pixels * bpp + 63) / 64;
++  const uint32_t cycle = rdp_device.cycle_type;
++  if (cycle == 3) // fill
++    return cwords * PSG_DET_Q;
++  if (cycle == 2) { // copy
++    const uint64_t per_clock = bpp == 32 ? 2 : 4;
++    return std::max(cwords, (pixels + per_clock - 1) / per_clock) * PSG_DET_Q;
++  }
++  const uint64_t cr = (psg_det_modes >> 6) & 1;
++  const uint64_t zr = has_z && (psg_det_modes & (1u << 4)) ? 1 : 0;
++  const uint64_t zw = has_z && (psg_det_modes & (1u << 5)) ? 1 : 0;
++  const uint64_t zfirst = uint64_t(fb.depthbuffer_address) * 8 +
++                          (uint64_t(y) * fb.framebuffer_width + uint64_t(x0)) * 16;
++  const uint64_t zwords = (zr | zw) ? ((zfirst & 63) + pixels * 16 + 63) / 64 : 0;
++  const uint64_t per_buffer = bpp == 32 ? 4 : 8; // pixels in a span buffer
++  const uint64_t buffers = (uint64_t(x1) + per_buffer - 1) / per_buffer - uint64_t(x0) / per_buffer;
++  const uint64_t streams = 1 + cr + zr + zw;
++  uint64_t memory = (cwords * (1 + cr) + zwords * (zr + zw) +
++                     buffers * PSG_DET_STREAM_BUFFER * streams) * PSG_DET_Q;
++  if (cr | zr)
++    memory += buffers * PSG_DET_READ_TURN_Q;
++  const uint64_t raster = pixels * (cycle + 1) * PSG_DET_Q;
++  return PSG_DET_SPAN_STARTUP * PSG_DET_Q + std::max(memory, raster);
++}
+ 
 -  length = unsigned(length) >> 3;
 -  if ((rdp_device.cmd_ptr + length) & ~(0x0003FFFF >> 3))
 -    return interrupt_timer;
--
++// FillRectangle / TextureRectangle(Flip): 10.2 coordinates, copy/fill include the last row and column
++static uint64_t psg_det_rectangle(uint32_t w1, uint32_t w2) {
++  int32_t xl = (w1 >> 12) & 0xFFF, yl = w1 & 0xFFF;
++  int32_t xh = (w2 >> 12) & 0xFFF, yh = w2 & 0xFFF;
++  if (rdp_device.cycle_type >= 2) {
++    xl += 4;
++    yl += 4;
++  }
++  const int32_t x0 = std::max(xh >> 2, rdp_device.scissor_xh);
++  const int32_t x1 = std::min(xl >> 2, rdp_device.scissor_xl);
++  const int32_t y0 = std::max(yh >> 2, rdp_device.scissor_yh);
++  const int32_t y1 = std::min(yl >> 2, rdp_device.scissor_yl);
++  const bool has_z = (psg_det_modes & (1u << 2)) != 0; // primitive depth (the notes' rule)
++  uint64_t q = 0;
++  for (int32_t y = y0; y < y1; y++)
++    if (psg_det_keeps_row(y))
++      q += psg_det_span(y, x0, x1, has_z);
++  return q;
++}
+ 
 -  uint32_t offset = DP_CURRENT;
 -  if (*gfx_info.DPC_STATUS_REG & DP_STATUS_XBUS_DMA) {
 -    do {
@@ -1512,22 +1625,113 @@ index b741e0d..59f231b 100644
 -        offset += sizeof(uint64_t);
 -        rdp_device.cmd_ptr++;
 -      } while (--length > 0);
--    }
--  }
--
++// the eight triangle commands: each scanline's span from the edges at its four sub-scanlines
++static uint64_t psg_det_triangle(const uint32_t *cmd, uint32_t command) {
++  const int32_t yl = sign_extend_14(cmd[0]);
++  const int32_t ym = sign_extend_14(cmd[1] >> 16);
++  const int32_t yh = sign_extend_14(cmd[1]);
++  const bool flip = (cmd[0] & 0x800000u) != 0; // the major edge on the left
++  // s.16 X; slopes per sub-scanline (the per-scanline slope's low two bits dropped), as parallel-rdp
++  const int64_t xl = psg_det_sext(cmd[2], 28), dxl = psg_det_sext(cmd[3] >> 2, 28);
++  const int64_t xh = psg_det_sext(cmd[4], 28), dxh = psg_det_sext(cmd[5] >> 2, 28);
++  const int64_t xm = psg_det_sext(cmd[6], 28), dxm = psg_det_sext(cmd[7] >> 2, 28);
++  const int32_t ystart = yh & ~3; // the edges start at the top scanline
++  const int32_t first = std::max(yh >> 2, rdp_device.scissor_yh);
++  const int32_t last = std::min((yl + 3) >> 2, rdp_device.scissor_yl);
++  const bool has_z = (command & 1) != 0;
++  uint64_t q = 0;
++  for (int32_t y = first; y < last; y++) {
++    if (!psg_det_keeps_row(y))
++      continue;
++    int64_t left = INT64_MAX, right = INT64_MIN;
++    for (int32_t s = std::max(4 * y, yh); s < std::min(4 * y + 4, yl); s++) {
++      const int64_t major = xh + dxh * (s - ystart);
++      const int64_t minor = s < ym ? xm + dxm * (s - ystart) : xl + dxl * (s - ym);
++      const int64_t l = flip ? major : minor, r = flip ? minor : major;
++      if (l > r)
++        continue;
++      left = std::min(left, l >> 16);
++      right = std::max(right, (r >> 16) + 1);
+     }
++    if (left == INT64_MAX)
++      continue;
++    const int64_t x0 = std::max<int64_t>(left, rdp_device.scissor_xh);
++    const int64_t x1 = std::min<int64_t>(right, rdp_device.scissor_xl);
++    if (x1 > x0)
++      q += psg_det_span(y, int32_t(x0), int32_t(x1), has_z);
+   }
++  return q;
++}
+ 
++// LoadTLUT / LoadBlock / LoadTile: per row, one 64-bit TMEM word (a palette entry for LoadTLUT) a
++// clock, the row's RDRAM words alongside, plus a row setup
++static uint64_t psg_det_load(uint32_t command, uint32_t w1, uint32_t w2) {
++  uint32_t sl = (w1 >> 12) & 0xFFF, tl = w1 & 0xFFF;
++  uint32_t sh = (w2 >> 12) & 0xFFF, th = w2 & 0xFFF;
++  uint64_t rows = 1;
++  if (command != 0x33) { // LoadTile, LoadTLUT: 10.2
++    sl >>= 2, tl >>= 2, sh >>= 2, th >>= 2;
++    if (th < tl)
++      return 0;
++    rows = th - tl + 1;
++  }
++  if (sh < sl)
++    return 0;
++  const uint64_t texels = sh - sl + 1;
++  const uint64_t bytes = (texels << rdp_device.frame_buffer_info.texture_pixel_size) / 2;
++  const uint64_t words = (bytes + 7) / 8;
++  const uint64_t steps = command == 0x30 ? std::max(texels, words) : words;
++  return rows * (steps + PSG_DET_LOAD_ROW) * PSG_DET_Q;
++}
++
++// one command's time in Detailed, its delivery included
++static void psg_det_command(uint32_t command, const uint32_t *cmd, int cmd_length) {
++  uint64_t q = uint64_t(cmd_length) * PSG_DET_Q; // 1 clock per 64-bit command word
++  switch (command) {
++  case 0x26: q += PSG_DET_SYNC_LOAD * PSG_DET_Q; break;
++  case 0x27: q += PSG_DET_SYNC_PIPE * PSG_DET_Q; break;
++  case 0x28: q += PSG_DET_SYNC_TILE * PSG_DET_Q; break;
++  case 0x29: break; // SyncFull: only its delivery
++  case 0x2F: psg_det_modes = cmd[1]; break;
++  case 0x24: case 0x25: case 0x36: q += psg_det_rectangle(cmd[0], cmd[1]); break;
++  case 0x30: case 0x33: case 0x34: q += psg_det_load(command, cmd[0], cmd[1]); break;
++  default:
++    if (command >= 0x08 && command <= 0x0F)
++      q += psg_det_triangle(cmd, command);
++    break;
++  }
++  psg_det_add(q);
++}
++
++// keep busy_until relative to COUNT when the CPU rewrites COUNT
++void rdp_translate_busy_until(uint64_t old_count, uint64_t new_count) {
++  uint64_t remaining =
++      rdp_device.busy_until > old_count ? rdp_device.busy_until - old_count : 0;
++  rdp_device.busy_until = new_count + remaining;
++}
++
++// the commands fetched into cmd_data, processed (rdp_process_commands, and PSGopher's
++// rdp_process_words for a list a task on the RSP's worker copied)
++static uint64_t rdp_run_fetched(uint64_t now) {
++  uint64_t interrupt_timer = 0;
++  psg_rdp_detailed = psg_rdp_timing_detailed();
    while (rdp_device.cmd_cur - rdp_device.cmd_ptr < 0) {
      uint32_t w1 = rdp_device.cmd_data[2 * rdp_device.cmd_cur];
      uint32_t w2 = rdp_device.cmd_data[2 * rdp_device.cmd_cur + 1];
-@@ -1137,7 +2129,7 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1136,8 +2323,10 @@ uint64_t rdp_process_commands(uint64_t now) {
+       processor->enqueue_command(cmd_length * 2,
                                   &rdp_device.cmd_data[2 * rdp_device.cmd_cur]);
  
-     if (command >= 0x26 && command <= 0x29) { // Sync{Load,Pipe,Tile,Full}
+-    if (command >= 0x26 && command <= 0x29) { // Sync{Load,Pipe,Tile,Full}
 -      rdp_add_busy(RDP_SYNC_CLOCKS);
++    if (psg_rdp_detailed) { // PSGopher: RDP Timing "detailed" (above)
++      psg_det_command(command, &rdp_device.cmd_data[2 * rdp_device.cmd_cur], cmd_length);
++    } else if (command >= 0x26 && command <= 0x29) { // Sync{Load,Pipe,Tile,Full}
 +      rdp_add_busy(RDP_SYNC_CLOCKS, true);
      } else if (command >= 0x08 && command <= 0x0F) {
        rdp_add_busy(RDP_PRIMITIVE_SETUP_CLOCKS +
                     rdp_pixel_clocks(rdp_triangle_pixels(
-@@ -1205,7 +2197,19 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1205,7 +2394,19 @@ uint64_t rdp_process_commands(uint64_t now) {
        break;
      case RDP::Op::SetTextureImage:
        rdp_device.frame_buffer_info.texture_pixel_size = (w1 >> 19) & 0x3;
@@ -1547,7 +1751,7 @@ index b741e0d..59f231b 100644
      case RDP::Op::SetScissor: {
        uint32_t upper_left_x = ((w1 >> 12) & 0xFFF) >> 2;
        uint32_t upper_left_y = (w1 & 0xFFF) >> 2;
-@@ -1233,8 +2237,12 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1233,9 +2434,14 @@ uint64_t rdp_process_commands(uint64_t now) {
        rdp_device.frame_buffer_info.depth_update =
            depth_allowed && (w2 & (1u << 5));
      } break;
@@ -1557,11 +1761,14 @@ index b741e0d..59f231b 100644
 +      PsgopherRdpPart rdp_part(1);
 +#endif
        processor->signal_timeline();
+-      // SyncFull itself adds RDP_SYNC_CLOCKS, so busy_until > now here
 +    }
-       // SyncFull itself adds RDP_SYNC_CLOCKS, so busy_until > now here
++      // SyncFull itself adds RDP_SYNC_CLOCKS, so busy_until > now here (Detailed: its delivery
++      // clock, at least one CPU cycle)
        interrupt_timer = rdp_device.busy_until - now;
        break;
-@@ -1252,6 +2260,104 @@ uint64_t rdp_process_commands(uint64_t now) {
+     default:
+@@ -1252,6 +2458,104 @@ uint64_t rdp_process_commands(uint64_t now) {
    return interrupt_timer;
  }
  
@@ -1666,7 +1873,7 @@ index b741e0d..59f231b 100644
  static void rdp_set_fps_callback(void *userdata) {
    FPS_DATA *data = (FPS_DATA *)userdata;
    if (!wsi) {
-@@ -1264,7 +2370,21 @@ static void rdp_set_fps_callback(void *userdata) {
+@@ -1264,7 +2568,21 @@ static void rdp_set_fps_callback(void *userdata) {
    delete data;
  }
  
@@ -3123,6 +3330,347 @@ index 0000000..3039335
 +    0x00000053, 0x00000054, 0x00070058, 0x0000004c, 0x00000057, 0x0000004f, 0x00000055, 0x00000002,
 +    0x00000056, 0x0003003e, 0x0000004e, 0x00000057, 0x000100fd, 0x00010038,
 +};
+diff --git a/src/cheats.rs b/src/cheats.rs
+index 3ccda0a..86ffeec 100644
+--- a/src/cheats.rs
++++ b/src/cheats.rs
+@@ -1,6 +1,71 @@
+ use crate::device;
+ use crate::ui;
+ 
++/// The GameShark button (PSGopher): set by `press_gs_button`, taken by the next `execute_cheats`.
++/// On the real GameShark, button lines (88, 89) are written while the button is held; here a
++/// press applies them once, on the next frame's cheat pass (Gopher64 applies cheats once per VI
++/// field), and the press is then consumed. Never pressed, the cheats run exactly as before.
++static GS_BUTTON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// Press the GameShark button: the cheats' 88/89 lines are applied at the next cheat pass.
++/// Safe to call from any thread.
++pub fn press_gs_button() {
++    GS_BUTTON.store(true, std::sync::atomic::Ordering::Relaxed);
++}
++
++/// A line to the log: the title's logger on the PS5 (never descriptor 2), stderr elsewhere.
++fn log(text: &str) {
++    #[cfg(psgopher)]
++    crate::psgopher::log_line(text);
++    #[cfg(not(psgopher))]
++    eprintln!("{text}");
++}
++
++/// The code types `run_cheats` knows. D8-DB are accepted (as before) but do nothing: they are
++/// not in Gopher64's database and their meaning on the GameShark is not documented well enough
++/// to emulate them.
++fn known_code_type(code_type: u8) -> bool {
++    matches!(
++        code_type,
++        0x50 | 0x80 | 0x81 | 0x88 | 0x89 | 0xA0 | 0xA1 | 0xF0 | 0xF1 | 0xD0 | 0xD1 | 0xD2 | 0xD3 | 0xD8 | 0xD9 | 0xDA | 0xDB
++    )
++}
++
++/// One cheat line, "XXXXXXXX YYYY" (hex), decoded; None when malformed.
++fn decode_line(line: &str) -> Option<DecodedCheat> {
++    let mut split = line.split_whitespace();
++    let (first, data) = (split.next()?, split.next()?);
++    if split.next().is_some() || first.len() != 8 || data.len() != 4 {
++        return None;
++    }
++    let first_part = u32::from_str_radix(first, 16).ok()?;
++    let data = u16::from_str_radix(data, 16).ok()?;
++    Some(DecodedCheat {
++        code_type: (first_part >> 24) as u8,
++        address: first_part & 0x00FFFFFF,
++        data,
++    })
++}
++
++/// A cheat's lines decoded, or why the whole cheat is rejected.
++fn decode_cheat<'a>(lines: impl Iterator<Item = std::borrow::Cow<'a, str>>) -> Result<Vec<DecodedCheat>, String> {
++    let mut decoded: Vec<DecodedCheat> = vec![];
++    for line in lines {
++        let Some(code) = decode_line(&line) else {
++            return Err(format!("malformed line \"{}\"", line.trim()));
++        };
++        if !known_code_type(code.code_type) {
++            return Err(format!("unknown code type {:02X} in \"{}\"", code.code_type, line.trim()));
++        }
++        decoded.push(code);
++    }
++    // a 50 (repeat) line needs the line it repeats
++    if decoded.last().is_some_and(|code| code.code_type == 0x50) {
++        return Err("a repeat (50) line with no line after it".to_string());
++    }
++    Ok(decoded)
++}
++
+ #[derive(serde::Serialize, serde::Deserialize, Copy, Clone)]
+ pub struct DecodedCheat {
+     code_type: u8,
+@@ -49,39 +114,32 @@ pub fn init(
+                 {
+                     option_value = Some(found_option_value.to_string());
+                 } else {
+-                    eprintln!("Cheat option: {option} not found");
++                    log(&format!("Cheat option: {option} not found"));
+                     continue;
+                 }
+             }
+ 
+-            println!(
++            log(&format!(
+                 "Cheat: {} Option: {}",
+                 cheat_setting.0,
+                 cheat_setting.1.clone().unwrap_or("none".to_string())
+-            );
+-            let mut decoded_cheat: Vec<DecodedCheat> = vec![];
+-            for code in cheat_data.data.iter() {
+-                let mut result = code.clone();
+-                if let Some(option_value) = option_value.as_ref() {
+-                    result = re.replace_all(code, option_value).into_owned();
++            ));
++            // (PSGopher) a malformed line or an unknown code type rejects the whole cheat, once,
++            // here: a partial cheat could write what its conditions were meant to guard
++            let lines = cheat_data.data.iter().map(|code| match option_value.as_ref() {
++                Some(option_value) => re.replace_all(code, option_value.as_str()),
++                None => std::borrow::Cow::Borrowed(code.as_str()),
++            });
++            match decode_cheat(lines) {
++                Ok(decoded_cheat) => {
++                    if !decoded_cheat.is_empty() {
++                        device.cheats.cheats.push(decoded_cheat);
++                    }
+                 }
+-                let mut split = result.split_whitespace();
+-                let first_part = u32::from_str_radix(split.next().unwrap(), 16).unwrap();
+-                if let Ok(data) = u16::from_str_radix(split.next().unwrap(), 16) {
+-                    decoded_cheat.push(DecodedCheat {
+-                        code_type: (first_part >> 24) as u8,
+-                        address: first_part & 0x00FFFFFF,
+-                        data,
+-                    })
+-                } else {
+-                    eprintln!("Could not parse data for: {}", cheat_setting.0);
+-                };
+-            }
+-            if !decoded_cheat.is_empty() {
+-                device.cheats.cheats.push(decoded_cheat);
++                Err(why) => log(&format!("Cheat rejected: {}: {why}", cheat_setting.0)),
+             }
+         } else {
+-            eprintln!("Could not find cheat: {}", cheat_setting.0);
++            log(&format!("Could not find cheat: {}", cheat_setting.0));
+         }
+     }
+ 
+@@ -108,7 +166,7 @@ fn write_half(device: &mut device::Device, cheat_line: &DecodedCheat) {
+     *device
+         .rdram
+         .mem
+-        .get_mut((cheat_line.address + 1) as usize ^ device.byte_swap)
++        .get_mut((cheat_line.address as usize + 1) ^ device.byte_swap)
+         .unwrap_or(&mut 0) = cheat_line.data as u8;
+ }
+ 
+@@ -130,7 +188,7 @@ fn equal_half(device: &mut device::Device, cheat_line: &DecodedCheat) -> bool {
+     let current_value2 = *device
+         .rdram
+         .mem
+-        .get((cheat_line.address + 1) as usize ^ device.byte_swap)
++        .get((cheat_line.address as usize + 1) ^ device.byte_swap)
+         .unwrap_or(&0);
+     current_value1 == (cheat_line.data >> 8) as u8 && current_value2 == cheat_line.data as u8
+ }
+@@ -139,12 +197,13 @@ pub fn execute_cheats(device: &mut device::Device) {
+     // Temporarily move the list out so it can be borrowed while the device is mutated,
+     // instead of cloning it every VI.
+     let cheats = std::mem::take(&mut device.cheats.cheats);
+-    run_cheats(device, &cheats);
++    let gs_button = GS_BUTTON.swap(false, std::sync::atomic::Ordering::Relaxed);
++    run_cheats(device, &cheats, gs_button);
+     device.cheats.cheats = cheats;
+     device.cheats.boot = false;
+ }
+ 
+-fn run_cheats(device: &mut device::Device, cheats: &[Vec<DecodedCheat>]) {
++fn run_cheats(device: &mut device::Device, cheats: &[Vec<DecodedCheat>], gs_button: bool) {
+     for cheat in cheats.iter() {
+         let mut valid = true;
+         let mut cheat_iter = cheat.iter().peekable();
+@@ -153,19 +212,24 @@ fn run_cheats(device: &mut device::Device, cheats: &[Vec<DecodedCheat>]) {
+                 0x50 => {
+                     if valid {
+                         let mut expanded_cheat: Vec<DecodedCheat> = vec![];
+-                        let compressed_cheat = *cheat_iter.peek().unwrap();
++                        // (PSGopher) decode_cheat rejects a 50 with nothing after it
++                        let Some(&&compressed_cheat) = cheat_iter.peek() else {
++                            break;
++                        };
+                         let count = (cheat_line.address & 0xFF00) >> 8;
+                         let offset = cheat_line.address & 0xFF;
+                         for i in 0..count {
+                             let line = DecodedCheat {
+                                 code_type: compressed_cheat.code_type,
+-                                address: compressed_cheat.address + (i * offset),
+-                                data: compressed_cheat.data
+-                                    + (i as i16 * cheat_line.data as i16) as u16,
++                                address: compressed_cheat.address.wrapping_add(i * offset),
++                                // (wrapping: what a release build did; no overflow panic)
++                                data: compressed_cheat
++                                    .data
++                                    .wrapping_add((i as i16).wrapping_mul(cheat_line.data as i16) as u16),
+                             };
+                             expanded_cheat.push(line);
+                         }
+-                        run_cheats(device, &[expanded_cheat]);
++                        run_cheats(device, &[expanded_cheat], gs_button);
+                     }
+                     valid = false; // skip the next line
+                 }
+@@ -205,9 +269,142 @@ fn run_cheats(device: &mut device::Device, cheats: &[Vec<DecodedCheat>]) {
+                 0xD3 => {
+                     valid = !equal_half(device, cheat_line);
+                 }
+-                0x88 | 0x89 | 0xD8 | 0xD9 | 0xDA | 0xDB => { /* GS button not emulated */ }
+-                _ => panic!("Unknown cheat code type: {:X}", cheat_line.code_type),
++                // (PSGopher) the GameShark button's writes: only on the pass after a press
++                // (press_gs_button). Not pressed, the line does nothing and leaves `valid` as it
++                // was, as before; pressed, it is written under the line before's condition and
++                // then ends it, as 80/81 do.
++                0x88 => {
++                    if gs_button {
++                        if valid {
++                            write_byte(device, cheat_line);
++                        }
++                        valid = true;
++                    }
++                }
++                0x89 => {
++                    if gs_button {
++                        if valid {
++                            write_half(device, cheat_line);
++                        }
++                        valid = true;
++                    }
++                }
++                0xD8 | 0xD9 | 0xDA | 0xDB => { /* not emulated (see known_code_type) */ }
++                // decode_cheat rejects any other type; never panic on one
++                _ => {}
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::borrow::Cow;
++
++    // GS_BUTTON is global: the tests that press it take turns
++    static BUTTON: std::sync::Mutex<()> = std::sync::Mutex::new(());
++
++    fn device() -> Box<device::Device> {
++        let mut device = device::Device::new(false);
++        device.rdram.mem = vec![0; 0x800000];
++        device
++    }
++
++    fn byte(device: &device::Device, address: u32) -> u8 {
++        device.rdram.mem[address as usize ^ device.byte_swap]
++    }
++
++    fn cheat(lines: &[&'static str]) -> Result<Vec<DecodedCheat>, String> {
++        decode_cheat(lines.iter().map(|l| Cow::Borrowed(*l)))
++    }
++
++    #[test]
++    fn button_lines_wait_for_a_press() {
++        let _turn = BUTTON.lock().unwrap_or_else(|e| e.into_inner());
++        GS_BUTTON.store(false, std::sync::atomic::Ordering::Relaxed);
++        let mut device = device();
++        device.cheats.cheats = vec![cheat(&["80000100 0011", "88000200 0022", "89000300 3344"]).unwrap()];
++        execute_cheats(&mut device);
++        execute_cheats(&mut device);
++        assert_eq!(byte(&device, 0x100), 0x11);
++        assert_eq!((byte(&device, 0x200), byte(&device, 0x300), byte(&device, 0x301)), (0, 0, 0));
++
++        press_gs_button();
++        execute_cheats(&mut device);
++        assert_eq!((byte(&device, 0x200), byte(&device, 0x300), byte(&device, 0x301)), (0x22, 0x33, 0x44));
++
++        // once per press: the next pass leaves them alone
++        device.rdram.mem[0x200 ^ device.byte_swap] = 0;
++        execute_cheats(&mut device);
++        assert_eq!(byte(&device, 0x200), 0);
++    }
++
++    #[test]
++    fn button_lines_keep_their_condition_and_repeat() {
++        let mut device = device();
++        // D0 false: the 88 after it is not written, the line after that is
++        let lines = cheat(&["D0000010 0001", "88000200 0022", "80000201 0033"]).unwrap();
++        run_cheats(&mut device, &[lines.clone()], true);
++        assert_eq!((byte(&device, 0x200), byte(&device, 0x201)), (0, 0x33));
++        // not pressed: exactly as before (the 88 leaves the condition for the next line)
++        let mut device2 = self::device();
++        run_cheats(&mut device2, &[lines], false);
++        assert_eq!((byte(&device2, 0x200), byte(&device2, 0x201)), (0, 0));
++
++        // 50 repeating an 88 (as the database's 50000801/880CxxYY pairs do)
++        let mut device = self::device();
++        let lines = cheat(&["50000801 0000", "88000400 0003", "50000801 0000", "88000401 00FF"]).unwrap();
++        run_cheats(&mut device, &[lines.clone()], false);
++        assert!((0..8).all(|i| byte(&device, 0x400 + i) == 0));
++        run_cheats(&mut device, &[lines], true);
++        assert_eq!(byte(&device, 0x400), 0x03);
++        assert_eq!(byte(&device, 0x401), 0xFF);
++        assert_eq!(byte(&device, 0x407), 0xFF);
++    }
++
++    #[test]
++    fn unknown_types_are_rejected_not_panicked_on() {
++        assert!(cheat(&["80000100 0011", "12345678 0000"]).is_err());
++        assert!(cheat(&["D8000100 0011", "80000100 0011"]).is_ok());
++        // and the run itself never panics on one (a cheat from an older savestate, say)
++        let mut device = device();
++        let bad = DecodedCheat { code_type: 0x12, address: 0x100, data: 1 };
++        run_cheats(&mut device, &[vec![bad]], true);
++        assert_eq!(byte(&device, 0x100), 0);
++    }
++
++    #[test]
++    fn malformed_lines_are_rejected_not_panicked_on() {
++        for line in ["", "   ", "80000100", "80000100 00G1", "8000010Z 0011", "80000100 0011 0000", "800001 0011",
++            "80000100 11", "800001000 0011", "80000100 ????", "\u{e9}\u{e9}\u{e9}\u{e9} 0011"]
++        {
++            assert!(cheat(&[line]).is_err(), "{line:?}");
++        }
++        assert!(cheat(&["50000801 0000"]).is_err());
++        assert!(cheat(&["80000100 0011", "81000102 ABCD"]).is_ok());
++        // a 50 at the end reaching run_cheats anyway, and an overflowing repeat
++        let mut device = device();
++        let repeat = DecodedCheat { code_type: 0x50, address: 0xFFFF, data: 0x7FFF };
++        run_cheats(&mut device, &[vec![repeat]], false);
++        let line = DecodedCheat { code_type: 0x81, address: 0x7FFFFF, data: 0xFFFF };
++        run_cheats(&mut device, &[vec![repeat, line]], false);
++    }
++
++    #[test]
++    fn the_database_still_decodes() {
++        let database = serde_json::from_slice::<Cheat>(include_bytes!("../data/cheats.json")).unwrap();
++        let mut rejected = vec![];
++        for (game, cheats) in &database {
++            for (name, data) in cheats {
++                if data.options.is_some() {
++                    continue; // '?' placeholders are filled from an option first
++                }
++                if let Err(why) = decode_cheat(data.data.iter().map(|l| Cow::Borrowed(l.as_str()))) {
++                    rejected.push(format!("{game} {name}: {why}"));
++                }
+             }
+         }
++        assert!(rejected.is_empty(), "{rejected:#?}");
+     }
+ }
 diff --git a/src/device.rs b/src/device.rs
 index ced2472..8217580 100644
 --- a/src/device.rs
@@ -4403,7 +4951,7 @@ index 1fe4cbb..b8a2b7c 100644
      device.cpu.cop1.instrs = [
          device::cop1::mfc1,           // 0
 diff --git a/src/device/cpu.rs b/src/device/cpu.rs
-index 07aedb0..535adff 100644
+index 07aedb0..a01c50c 100644
 --- a/src/device/cpu.rs
 +++ b/src/device/cpu.rs
 @@ -41,23 +41,40 @@ pub struct Cpu {
@@ -4448,7 +4996,7 @@ index 07aedb0..535adff 100644
      device.cpu.instrs = [
          device::cop0::reserved,           // SPECIAL
          device::cop0::reserved,           // REGIMM
-@@ -227,14 +244,38 @@ pub fn map_instructions(device: &mut device::Device) {
+@@ -227,14 +244,44 @@ pub fn map_instructions(device: &mut device::Device) {
  }
  
  pub fn init(device: &mut device::Device) {
@@ -4473,6 +5021,12 @@ index 07aedb0..535adff 100644
 +        std::env::var("PSGOPHER_IDLE_YIELD").is_ok_and(|v| v == "skip"),
 +        std::sync::atomic::Ordering::Relaxed,
 +    );
++    // PSGopher: Ignore TLB Exceptions (PSGOPHER_IGNORE_TLB, tlb.rs)
++    #[cfg(psgopher)]
++    device::tlb::IGNORE_DATA_MISSES.store(
++        std::env::var("PSGOPHER_IGNORE_TLB").is_ok_and(|v| v == "1"),
++        std::sync::atomic::Ordering::Relaxed,
++    );
      device.cpu.clock_rate = if !device.cpu.overclock {
          93750000
      } else {
@@ -4489,7 +5043,7 @@ index 07aedb0..535adff 100644
      };
  
      map_instructions(device);
-@@ -259,62 +300,91 @@ pub fn in_delay_slot_taken(device: &device::Device) -> bool {
+@@ -259,62 +306,91 @@ pub fn in_delay_slot_taken(device: &device::Device) -> bool {
  }
  
  pub fn run(device: &mut device::Device) {
@@ -4627,7 +5181,7 @@ index 07aedb0..535adff 100644
          }
          device::cop0::add_cycles(device, 1);
          if device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG] > device.cpu.next_event_count {
-@@ -322,3 +392,78 @@ pub fn run(device: &mut device::Device) {
+@@ -322,3 +398,78 @@ pub fn run(device: &mut device::Device) {
          }
      }
  }
@@ -4644,7 +5198,7 @@ index 07aedb0..535adff 100644
 +fn fetch_and_execute(device: &mut device::Device) -> bool {
 +    let (cached, err);
 +    (device.cpu.pc_phys, cached, err) =
-+        device::memory::translate_address(device, device.cpu.pc, device::memory::AccessType::Read);
++        device::tlb::fetch_translate(device);
 +    if err {
 +        return false;
 +    }
@@ -5048,10 +5602,10 @@ index 6496c9b..268d430 100644
          device.cpu.gpr[rs(opcode) as usize].wrapping_add(se16(imm(opcode) as i16)),
 diff --git a/src/device/cpu_jit.rs b/src/device/cpu_jit.rs
 new file mode 100644
-index 0000000..50697dc
+index 0000000..500f3e6
 --- /dev/null
 +++ b/src/device/cpu_jit.rs
-@@ -0,0 +1,1304 @@
+@@ -0,0 +1,1591 @@
 +// PSGopher: the VR4300's recompiler (BENCH > Emulation > CPU, Recompiler; off by default: the
 +// interpreter, cpu.rs, is Gopher64's own and the default).
 +//
@@ -5401,6 +5955,11 @@ index 0000000..50697dc
 +    Lb, Lbu, Lh, Lhu, Lw, Lwu, Ld, Sb, Sh, Sw, Sd,
 +    // and the FPU's (cop1.rs: with Status.CU1 set; FR either way)
 +    Lwc1, Ldc1, Swc1, Sdc1,
++    // the multiplies and divides (cpu_instructions.rs: their arithmetic and their fixed cycles)
++    Mult, Multu, Div, Divu, Dmult, Dmultu, Ddiv, Ddivu,
++    // the FPU's ADD, SUB, MUL, DIV, SQRT, ABS, MOV, NEG (fpu_instructions.rs; the function, 0-7, and
++    // whether .D): native with Status.CU1 set and no NaN input to a two-input one, else the handler
++    FArith(u8, bool),
 +}
 +
 +impl Native {
@@ -5409,16 +5968,36 @@ index 0000000..50697dc
 +        match self {
 +            Native::Lb | Native::Lbu | Native::Lh | Native::Lhu | Native::Lw | Native::Lwu | Native::Lwc1 => 2,
 +            Native::Ld | Native::Ldc1 => 3,
++            // (the loop's one and the handler's add_cycles)
++            Native::Mult | Native::Multu => 1 + 4,
++            Native::Div | Native::Divu => 1 + 36,
++            Native::Dmult | Native::Dmultu => 1 + 7,
++            Native::Ddiv | Native::Ddivu => 1 + 68,
++            Native::FArith(f, d) => {
++                1 + match (f, d) {
++                    (0 | 1 | 5, _) => 2,
++                    (2, false) => 4,
++                    (2, true) => 7,
++                    (3 | 4, false) => 28,
++                    (3 | 4, true) => 57,
++                    _ => 0, // (mov, neg)
++                }
++            }
 +            _ => 1,
 +        }
 +    }
++    // a load or a store, or an FPU instruction: emit_memory, with a way out to the handler
 +    pub(super) fn memory(self) -> bool {
 +        matches!(
 +            self,
 +            Native::Lb | Native::Lbu | Native::Lh | Native::Lhu | Native::Lw | Native::Lwu | Native::Ld
 +                | Native::Sb | Native::Sh | Native::Sw | Native::Sd
-+                | Native::Lwc1 | Native::Ldc1 | Native::Swc1 | Native::Sdc1
++                | Native::Lwc1 | Native::Ldc1 | Native::Swc1 | Native::Sdc1 | Native::FArith(..)
 +        )
++    }
++    // what exact compile() lets into a branch's delay slot: one cycle, no way out
++    pub(super) fn simple(self) -> bool {
++        !self.memory() && self.cycles() == 1
 +    }
 +}
 +
@@ -5430,6 +6009,7 @@ index 0000000..50697dc
 +        0 => match op & 0x3F {
 +            0 => Sll, 2 => Srl, 3 => Sra, 4 => Sllv, 6 => Srlv, 7 => Srav,
 +            16 => Mfhi, 17 => Mthi, 18 => Mflo, 19 => Mtlo,
++            24 => Mult, 25 => Multu, 26 => Div, 27 => Divu, 28 => Dmult, 29 => Dmultu, 30 => Ddiv, 31 => Ddivu,
 +            33 => Addu, 35 => Subu, 36 => And, 37 => Or, 38 => Xor, 39 => Nor,
 +            42 => Slt, 43 => Sltu, 45 => Daddu,
 +            56 => Dsll, 58 => Dsrl, 59 => Dsra, 60 => Dsll32, 62 => Dsrl32, 63 => Dsra32,
@@ -5440,6 +6020,7 @@ index 0000000..50697dc
 +        32 => Lb, 33 => Lh, 35 => Lw, 36 => Lbu, 37 => Lhu, 39 => Lwu, 55 => Ld,
 +        40 => Sb, 41 => Sh, 43 => Sw, 63 => Sd,
 +        49 => Lwc1, 53 => Ldc1, 57 => Swc1, 61 => Sdc1,
++        17 if matches!((op >> 21) & 31, 16 | 17) && op & 0x3F < 8 => FArith((op & 7) as u8, (op >> 21) & 31 == 17),
 +        _ => return None,
 +    })
 +}
@@ -5462,6 +6043,9 @@ index 0000000..50697dc
 +    pub(super) ddirty: i32,
 +    pub(super) dtag: i32,
 +    pub(super) dwords: i32,
++    pub(super) fetch_phys: i32,
++    pub(super) fetch_tag: i32,
++    pub(super) icache: i32,
 +}
 +
 +pub(super) fn offsets() -> Offsets {
@@ -5490,6 +6074,9 @@ index 0000000..50697dc
 +        ddirty: dcache + offset_of!(device::cache::DCache, dirty) as i32,
 +        dtag: dcache + offset_of!(device::cache::DCache, tag) as i32,
 +        dwords: dcache + offset_of!(device::cache::DCache, words) as i32,
++        fetch_phys: c(offset_of!(device::cpu::Cpu, icache_fetch_phys)),
++        fetch_tag: c(offset_of!(device::cpu::Cpu, icache_fetch_tag)),
++        icache: (offset_of!(device::Device, memory) + offset_of!(device::memory::Memory, icache)) as i32,
 +    }
 +}
 +
@@ -5683,7 +6270,7 @@ index 0000000..50697dc
 +        if let Some(br) = branch_of(line.words[k], pc_of(k))
 +            && k + 1 < 8
 +            && let Some(ds) = native_of(line.words[k + 1])
-+            && !ds.memory()
++            && ds.simple()
 +        {
 +            slots[k] = Slot::Branch(br);
 +            slots[k + 1] = Slot::Ds(ds);
@@ -5747,6 +6334,7 @@ index 0000000..50697dc
 +                            a.store_value(o.pc, pc_of(k + 1));
 +                            a.store_value(o.pc_phys, phys_of(k));
 +                            if k + 1 == 8 {
++                                a.target = Some(pc_of(8));
 +                                a.link();
 +                            }
 +                        }
@@ -5810,6 +6398,14 @@ index 0000000..50697dc
 +        a.call(jit_miss as extern "C" fn(*mut device::Device, u32, u32) -> u32 as usize);
 +        a.link();
 +    }
++    // the links to a PC known here: jit_next's work inline, its success path only (see link_inline);
++    // anything else goes to jit_next itself, as before
++    let mut inline_links = Vec::new();
++    for (at, t) in std::mem::take(&mut a.link_pcs) {
++        if let Some(stub) = link_inline(&mut a, &o, c, t) {
++            inline_links.push((at, stub));
++        }
++    }
 +    // the exits: return 0, return 1, and on to the next block (jit_next's entry, jumped to with
 +    // the Device as its argument: it returns to this code's caller)
 +    let exits = std::mem::take(&mut a.exits);
@@ -5831,6 +6427,15 @@ index 0000000..50697dc
 +    for (at, kind) in exits {
 +        let rel = stub[kind as usize] as i64 - (at as i64 + 4);
 +        a.b[at..at + 4].copy_from_slice(&(rel as i32).to_le_bytes());
++    }
++    // (the inline links: their jump to the stub, the stub's failures to jit_next)
++    for (at, (start, fails)) in inline_links {
++        let rel = start as i64 - (at as i64 + 4);
++        a.b[at..at + 4].copy_from_slice(&(rel as i32).to_le_bytes());
++        for f in fails {
++            let rel = stub[2] as i64 - (f as i64 + 4);
++            a.b[f..f + 4].copy_from_slice(&(rel as i32).to_le_bytes());
++        }
 +    }
 +    // into code memory
 +    if c.region.is_null() {
@@ -5858,6 +6463,233 @@ index 0000000..50697dc
 +    }
 +    c.used = (c.used + a.b.len() + 15) & !15;
 +    Some(Block { pc: base, phys: phys as u32, fills: c.gens[line_index], words: line.words, code: dst as usize, entry })
++}
++
++// The multiplies and divides, as cpu_instructions.rs's handlers compute them (their cycles are
++// Native::cycles'): HI and LO only. x86's divide traps where the handlers' wrapping arithmetic does
++// not (MIN / -1) and on a zero divisor: both have paths of their own.
++fn emit_muldiv(a: &mut Asm, o: &Offsets, which: Native, rs: u32, rt: u32) {
++    let g = |r: u32| o.gpr + 8 * r as i32;
++    let jmp = |a: &mut Asm| {
++        a.byte(0xE9);
++        let at = a.b.len();
++        a.i32(0);
++        at
++    };
++    match which {
++        Native::Mult | Native::Multu => {
++            if which == Native::Mult {
++                // rs whole, rt as a sign-extended 35-bit value
++                a.load64(RAX, g(rs));
++                a.load64(RCX, g(rt));
++                a.shift(true, 4, RCX, Some(29));
++                a.shift(true, 7, RCX, Some(29));
++            } else {
++                a.load32(RAX, g(rs));
++                a.load32(RCX, g(rt));
++            }
++            a.bytes(&[0x48, 0x0F, 0xAF, 0xC1]); // imul rax, rcx
++            a.bytes(&[0x48, 0x63, 0xC8]); // movsxd rcx, eax
++            a.store64(RCX, o.lo);
++            a.shift(true, if which == Native::Mult { 7 } else { 5 }, RAX, Some(32));
++            a.movsxd_rax_eax();
++            a.store64(RAX, o.hi);
++        }
++        Native::Dmult | Native::Dmultu => {
++            a.load64(RAX, g(rs));
++            a.rm(true, &[0xF7], if which == Native::Dmult { 5 } else { 4 }, g(rt)); // imul / mul qword [rt]
++            a.store64(RAX, o.lo);
++            a.store64(RDX, o.hi);
++        }
++        Native::Div | Native::Divu | Native::Ddiv | Native::Ddivu => {
++            let wide = matches!(which, Native::Ddiv | Native::Ddivu);
++            let signed = matches!(which, Native::Div | Native::Ddiv);
++            if wide {
++                a.load64(RCX, g(rt));
++                a.bytes(&[0x48, 0x85, 0xC9]); // test rcx, rcx
++            } else {
++                a.load32(RCX, g(rt));
++                a.bytes(&[0x85, 0xC9]); // test ecx, ecx
++            }
++            let zero = a.jcc(CC_E);
++            if wide { a.load64(RAX, g(rs)) } else { a.load32(RAX, g(rs)) }
++            let mut done = Vec::new();
++            if signed {
++                // rt = -1: LO the negation (MIN stays MIN), HI 0
++                a.alu_imm(wide, 7, RCX, -1);
++                let normal = a.jcc(CC_NE);
++                if wide {
++                    a.bytes(&[0x48, 0xF7, 0xD8]); // neg rax
++                } else {
++                    a.bytes(&[0xF7, 0xD8]); // neg eax
++                    a.movsxd_rax_eax();
++                }
++                a.store64(RAX, o.lo);
++                a.store_imm64(o.hi, 0);
++                done.push(jmp(a));
++                a.patch(normal);
++                if wide {
++                    a.bytes(&[0x48, 0x99, 0x48, 0xF7, 0xF9]); // cqo; idiv rcx
++                } else {
++                    a.bytes(&[0x99, 0xF7, 0xF9]); // cdq; idiv ecx
++                }
++            } else if wide {
++                a.bytes(&[0x31, 0xD2, 0x48, 0xF7, 0xF1]); // xor edx, edx; div rcx
++            } else {
++                a.bytes(&[0x31, 0xD2, 0xF7, 0xF1]); // xor edx, edx; div ecx
++            }
++            if !wide {
++                a.movsxd_rax_eax();
++                a.bytes(&[0x48, 0x63, 0xD2]); // movsxd rdx, edx
++            }
++            a.store64(RAX, o.lo);
++            a.store64(RDX, o.hi);
++            done.push(jmp(a));
++            // rt = 0: LO 1 for a negative signed rs, else all ones; HI rs (DIV, DIVU: se32 of it)
++            a.patch(zero);
++            if wide { a.load64(RAX, g(rs)) } else { a.load32(RAX, g(rs)); a.movsxd_rax_eax() }
++            a.store64(RAX, o.hi);
++            if signed {
++                a.shift(true, 7, RAX, Some(63)); // -1 when negative, else 0
++                a.bytes(&[0x48, 0x01, 0xC0, 0x48, 0xF7, 0xD0]); // add rax, rax; not rax: 1 or -1
++                a.store64(RAX, o.lo);
++            } else {
++                a.store_imm64(o.lo, -1);
++            }
++            for at in done {
++                a.patch(at);
++            }
++        }
++        _ => unreachable!(),
++    }
++}
++
++// The FPU's ADD, SUB, MUL, DIV, SQRT, ABS, MOV and NEG in .S or .D (f: the function, d: .D), as
++// fpu_instructions.rs computes them: the same SSE instructions on the same operands in the same
++// order, under the same MXCSR (set_host_flush_mode's), so the same bits. The handler (the miss path)
++// when Status.CU1 is clear (it raises the exception), and for a two-input one when an input is a NaN
++// (which NaN x86 keeps depends on the operands' order, which the handler's compiled code may swap).
++fn emit_fpu(a: &mut Asm, o: &Offsets, f: u8, d: bool, op: u32, k: usize, back: u64) {
++    let (fs, ft, fd) = ((op >> 11) & 31, (op >> 16) & 31, (op >> 6) & 31);
++    let fgr = |r: u32| o.fgr + 8 * r as i32;
++    let mut miss = Vec::new();
++    a.bytes(&[0xF7, 0x83]); // test dword [rbx + status], CU1
++    a.i32(o.status);
++    a.i32(device::cop0::COP0_STATUS_CU1 as i32);
++    miss.push(a.jcc(CC_E));
++    // eax: fs's displacement (cop1.rs's fs_index: an odd one is the even one below it while
++    // Status.FR is clear)
++    a.mov_imm32(RAX, fgr(fs & !1) as u32);
++    if fs & 1 == 1 {
++        a.mov_imm32(RCX, fgr(fs) as u32);
++        a.bytes(&[0xF7, 0x83]); // test dword [rbx + status], FR
++        a.i32(o.status);
++        a.i32(device::cop0::COP0_STATUS_FR as i32);
++        a.bytes(&[0x0F, 0x45, 0xC1]); // cmovne eax, ecx
++    }
++    let pre = if d { 0xF2 } else { 0xF3 };
++    match f {
++        6 => {
++            // MOV: the whole register
++            a.bytes(&[0x48, 0x8B, 0x0C, 0x03]); // mov rcx, [rbx + rax]
++            a.store64(RCX, fgr(fd));
++        }
++        5 | 7 => {
++            // ABS, NEG: the sign bit (f32::abs, f64::abs and negation are bit operations)
++            if d {
++                a.bytes(&[0x48, 0x8B, 0x0C, 0x03]); // mov rcx, [rbx + rax]
++                a.bytes(&[0x48, 0x0F, 0xBA, if f == 5 { 0xF1 } else { 0xF9 }, 0x3F]); // btr / btc rcx, 63
++            } else {
++                a.bytes(&[0x8B, 0x0C, 0x03]); // mov ecx, [rbx + rax]
++                a.alu_imm(false, if f == 5 { 4 } else { 6 }, RCX, if f == 5 { 0x7FFF_FFFF } else { 0x8000_0000u32 as i32 });
++            }
++            a.store64(RCX, fgr(fd)); // (a .S result clears the upper half: set_fd)
++        }
++        _ => {
++            a.bytes(&[pre, 0x0F, 0x10, 0x04, 0x03]); // movss / movsd xmm0, [rbx + rax]
++            if f == 4 {
++                a.bytes(&[pre, 0x0F, 0x51, 0xC0]); // sqrtss / sqrtsd xmm0, xmm0
++            } else {
++                a.bytes(&[pre, 0x0F, 0x10, 0x8B]); // movss / movsd xmm1, [rbx + ft]
++                a.i32(fgr(ft));
++                if d {
++                    a.byte(0x66);
++                }
++                a.bytes(&[0x0F, 0x2E, 0xC1]); // ucomiss / ucomisd xmm0, xmm1
++                miss.push(a.jcc(0xA)); // jp: a NaN
++                a.bytes(&[pre, 0x0F, [0x58, 0x5C, 0x59, 0x5E][f as usize], 0xC1]); // add/sub/mul/div xmm0, xmm1
++            }
++            if d {
++                a.bytes(&[0x66, 0x48, 0x0F, 0x7E, 0xC0]); // movq rax, xmm0
++            } else {
++                a.bytes(&[0x66, 0x0F, 0x7E, 0xC0]); // movd eax, xmm0
++            }
++            a.store64(RAX, fgr(fd));
++        }
++    }
++    a.misses.push((miss, k, back));
++}
++
++// A link to the fixed PC t (the line's next one, or a branch's target): what jit_next does when it
++// finds the next instruction's code, inline: no event due (COUNT <= next_event_count), register 0
++// cleared, t's line hit in the instruction cache (KSEG0, valid, its tag; icache_fetch_* set as
++// jit_next sets them) and its block in front[] for this PC, physical address and fill count; then a
++// jump to its entry. Each check that fails jumps to jit_next, which does it all again from where it
++// is: the stub changes nothing a failure would need undone (register 0 is cleared by jit_next too;
++// icache_fetch_* are set only for a line that hits, as jit_next sets them). After native code only:
++// the CPU still running and no branch state (compiled code never sets one), as jit_next requires.
++// None: t is not KSEG0 (jit_next then).
++fn link_inline(a: &mut Asm, o: &Offsets, c: &mut Cache, t: u64) -> Option<(usize, Vec<usize>)> {
++    if t & 0xE0000000 != 0x80000000 {
++        return None;
++    }
++    use std::mem::offset_of;
++    let line_index = device::cache::icache_line(t);
++    let base = t & !0x1F;
++    let phys = (t & 0x1FFFFFFF) & !0x1F;
++    let item = ((t >> 2) & 7) as i32;
++    let start = a.b.len();
++    let mut fails = Vec::new();
++    // the event check
++    a.load64(RAX, o.count);
++    a.rm(true, &[0x3B], RAX, o.next_event);
++    fails.push(a.jcc(CC_A));
++    a.store_imm64(o.gpr, 0);
++    // the line hits: valid, (tag & 0x1ffffffc) == phys & !0xFFF
++    let line = o.icache + (line_index * std::mem::size_of::<device::cache::ICache>()) as i32;
++    a.bytes(&[0x80, 0xBB]); // cmp byte [rbx + valid], 0
++    a.i32(line + offset_of!(device::cache::ICache, valid) as i32);
++    a.byte(0);
++    fails.push(a.jcc(CC_E));
++    a.load32(RAX, line + offset_of!(device::cache::ICache, tag) as i32);
++    a.alu_imm(false, 4, RAX, 0x1ffffffc); // and eax, imm32
++    a.alu_imm(false, 7, RAX, (phys & !0xFFF) as i32); // cmp eax, imm32
++    fails.push(a.jcc(CC_NE));
++    a.store_value(o.fetch_phys, phys);
++    a.store_value(o.fetch_tag, base | 1);
++    // its block, as entry_of finds it in front[]
++    let f = &c.front[line_index] as *const Front as u64;
++    let g = &c.gens[line_index] as *const u32 as u64;
++    a.mov_imm64(RCX, f);
++    a.mov_imm64(RAX, base);
++    a.bytes(&[0x48, 0x3B, 0x01]); // cmp rax, [rcx] (pc)
++    fails.push(a.jcc(CC_NE));
++    a.bytes(&[0x81, 0x79, offset_of!(Front, phys) as u8]); // cmp dword [rcx + phys], imm32
++    a.i32(phys as u32 as i32);
++    fails.push(a.jcc(CC_NE));
++    a.mov_imm64(RDX, g);
++    a.bytes(&[0x8B, 0x02]); // mov eax, [rdx] (the line's fills)
++    a.bytes(&[0x3B, 0x41, offset_of!(Front, fills) as u8]); // cmp eax, [rcx + fills]
++    fails.push(a.jcc(CC_NE));
++    a.bytes(&[0x48, 0x8B, 0x41, offset_of!(Front, code) as u8]); // mov rax, [rcx + code]
++    a.bytes(&[0x48, 0x85, 0xC0]); // test rax, rax
++    fails.push(a.jcc(CC_E));
++    a.bytes(&[0x0F, 0xB7, 0x51, (offset_of!(Front, entry) as i32 + 2 * item) as u8]); // movzx edx, word [rcx + entry + 2 item]
++    a.bytes(&[0x48, 0x01, 0xD0]); // add rax, rdx
++    a.bytes(&[0x48, 0x89, 0xDF]); // mov rdi, rbx
++    a.byte(0x5B); // pop rbx
++    a.bytes(&[0xFF, 0xE0]); // jmp rax
++    Some((start, fails))
 +}
 +
 +#[derive(Clone, Copy, PartialEq)]
@@ -6041,6 +6873,10 @@ index 0000000..50697dc
 +// valid and holds it), else to the miss path. back: the run's cycles from this instruction on.
 +// true: it wrote register 0.
 +pub(super) fn emit_memory(a: &mut Asm, o: &Offsets, which: Native, op: u32, k: usize, back: u64) -> bool {
++    if let Native::FArith(f, d) = which {
++        emit_fpu(a, o, f, d, op, k, back);
++        return false;
++    }
 +    let g = |r: u32| o.gpr + 8 * r as i32;
 +    let (rs, rt) = ((op >> 21) & 31, (op >> 16) & 31);
 +    let simm = op as u16 as i16 as i32;
@@ -6351,6 +7187,11 @@ index 0000000..50697dc
 +            a.store_imm64(g(rt), ((imm as u32) << 16) as i32);
 +            return rt == 0;
 +        }
++        Native::Mult | Native::Multu | Native::Div | Native::Divu | Native::Dmult | Native::Dmultu | Native::Ddiv
++        | Native::Ddivu => {
++            emit_muldiv(a, o, which, rs, rt);
++            return false;
++        }
 +        _ => unreachable!(), // (the loads and stores: emit_memory)
 +    };
 +    a.store64(RAX, g(target));
@@ -6358,10 +7199,10 @@ index 0000000..50697dc
 +}
 diff --git a/src/device/cpu_jit_fast.rs b/src/device/cpu_jit_fast.rs
 new file mode 100644
-index 0000000..4fac5c1
+index 0000000..f96f15b
 --- /dev/null
 +++ b/src/device/cpu_jit_fast.rs
-@@ -0,0 +1,703 @@
+@@ -0,0 +1,720 @@
 +// PSGopher: the VR4300's fast recompiler (PSGOPHER_CPU_JIT=fast; off by default, not Gopher64's
 +// timing). cpu_jit.rs's recompiler gives the interpreter's results cycle for cycle, and so has to
 +// look at the instruction cache at every line, as Gopher64's interpreter does. This one does what
@@ -6400,6 +7241,9 @@ index 0000000..4fac5c1
 +    c.used = 0;
 +    c.blocks.iter_mut().for_each(|b| *b = None);
 +    c.words.clear();
++    for p in CODE.iter() {
++        p.store(false, Ordering::Relaxed);
++    }
 +}
 +
 +// ---------------------------------------------------------------------------- RDRAM's pages
@@ -6407,17 +7251,28 @@ index 0000000..4fac5c1
 +const PAGES: usize = (8 << 20) >> 12;
 +static PAGE: [AtomicU32; PAGES] = [const { AtomicU32::new(0) }; PAGES];
 +
++// the pages a block was compiled from (compile marks them before it reads their counts): a write
++// elsewhere changes no block's words, so it costs a load instead of two locked adds. compile runs on
++// the emulation thread, as the CPU's and the DMAs' writes do; the RSP worker's are as before (above).
++static CODE: [AtomicBool; PAGES] = [const { AtomicBool::new(false) }; PAGES];
++
 +fn rdram_written(address: u32, length: u32) {
-+    WRITES.fetch_add(1, Ordering::Relaxed);
 +    let first = (address as usize & 0x7FFFFF) >> 12;
 +    let last = ((address as usize + length.max(1) as usize - 1) & 0x7FFFFF) >> 12;
 +    let mut p = first;
++    let mut code = false;
 +    loop {
-+        PAGE[p].fetch_add(1, Ordering::Relaxed);
++        if CODE[p].load(Ordering::Relaxed) {
++            PAGE[p].fetch_add(1, Ordering::Relaxed);
++            code = true;
++        }
 +        if p == last {
 +            break;
 +        }
 +        p = (p + 1) % PAGES;
++    }
++    if code {
++        WRITES.fetch_add(1, Ordering::Relaxed);
 +    }
 +}
 +
@@ -6528,7 +7383,7 @@ index 0000000..4fac5c1
 +// the fetch. false: a TLB exception instead.
 +fn step(device: &mut device::Device) -> bool {
 +    let (phys, _cached, err) =
-+        device::memory::translate_address(device, device.cpu.pc, device::memory::AccessType::Read);
++        device::tlb::fetch_translate(device);
 +    if err {
 +        return false;
 +    }
@@ -6763,6 +7618,9 @@ index 0000000..4fac5c1
 +    // (the words compared again, compiled again if changed)
 +    let last = phys_of(words.len() - 1);
 +    let pages = [((phys >> 12) as usize % PAGES) as u16, ((last >> 12) as usize % PAGES) as u16];
++    for p in pages {
++        CODE[p as usize].store(true, Ordering::Relaxed);
++    }
 +    let mut exp_refs = Vec::new(); // (the rel32 to patch to exp + 4 * i)
 +    let mut reenter = Vec::new();
 +    for (i, p) in pages.iter().enumerate() {
@@ -10840,7 +11698,7 @@ index dea4bf3..cc766a9 100644
      mut _cart_addr: u32,
      mut dram_addr: u32,
 diff --git a/src/device/pif.rs b/src/device/pif.rs
-index e4da5cf..a3a3e82 100644
+index e4da5cf..6bf9a0c 100644
 --- a/src/device/pif.rs
 +++ b/src/device/pif.rs
 @@ -257,7 +257,10 @@ pub fn connect_pif_channels(device: &mut device::Device) {
@@ -10866,7 +11724,22 @@ index e4da5cf..a3a3e82 100644
      let s7 = 0u32;
      let cic = u32::from(device.cart.cic_seed);
      let word = (rom_type << 19) | (s7 << 18) | (reset_type << 17) | (cic << 8) | 0x3f;
-@@ -296,6 +301,14 @@ pub fn init(device: &mut device::Device) {
+@@ -279,7 +284,13 @@ pub fn init(device: &mut device::Device) {
+     use device::controller::PakType;
+ 
+     reset_pif(device, false);
+-    let default_pak = if device.ui.game_id == "NCT" {
++    // PSGopher: or a cartridge MiSTer's database lists with a Rumble Pak and no Controller Pak
++    // (BENCH > Controllers, Auto Pak: MiSTer Database; off by default)
++    #[cfg(psgopher)]
++    let rumble_only = crate::psgopher_romdb::rumble_only(&device.cart.rom, true);
++    #[cfg(not(psgopher))]
++    let rumble_only = false;
++    let default_pak = if device.ui.game_id == "NCT" || rumble_only {
+         // Chameleon Twist does not support the mempak
+         PakType::RumblePak
+     } else {
+@@ -296,6 +307,14 @@ pub fn init(device: &mut device::Device) {
                  } else {
                      PakType::TransferPak
                  };
@@ -12636,7 +13509,7 @@ index c8689f1..b4050e1 100644
  }
  
 diff --git a/src/device/tlb.rs b/src/device/tlb.rs
-index bd57b7f..bdb4f1b 100644
+index bd57b7f..7a43ba7 100644
 --- a/src/device/tlb.rs
 +++ b/src/device/tlb.rs
 @@ -27,6 +27,7 @@ impl Default for TlbCache {
@@ -12647,6 +13520,48 @@ index bd57b7f..bdb4f1b 100644
      device.cpu.cop0.tlb_cache_r = TlbCache::default();
      device.cpu.cop0.tlb_cache_w = TlbCache::default();
  }
+@@ -301,7 +302,41 @@ pub fn get_physical_address(
+         );
+     }
+ 
++    // PSGopher: Ignore TLB Exceptions (BENCH > Emulation, per game; off by default): a load or a
++    // store that misses the TLB is skipped without the exception (the load's register keeps its
++    // value; its callers already return on err), as some romhacks made on emulators expect. An
++    // instruction fetch's miss still raises it.
++    #[cfg(psgopher)]
++    if IGNORE_DATA_MISSES.load(std::sync::atomic::Ordering::Relaxed)
++        && !FETCHING.load(std::sync::atomic::Ordering::Relaxed)
++    {
++        return (0, false, true);
++    }
++
+     device::exceptions::tlb_miss_exception(device, address, access_type);
+ 
+     (0, false, true)
+ }
++
++/// PSGopher: Ignore TLB Exceptions (PSGOPHER_IGNORE_TLB=1, read when the game's CPU starts)
++pub static IGNORE_DATA_MISSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++/// (set around an instruction fetch's translation, on the emulation thread)
++pub static FETCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// An instruction fetch's translation (cpu.rs, cpu_jit_fast.rs): memory::translate_address with
++/// FETCHING set, so Ignore TLB Exceptions leaves its miss alone (PSGopher)
++#[inline(always)]
++pub fn fetch_translate(device: &mut device::Device) -> (u64, Option<u64>, bool) {
++    #[cfg(psgopher)]
++    {
++        if !IGNORE_DATA_MISSES.load(std::sync::atomic::Ordering::Relaxed) {
++            return device::memory::translate_address(device, device.cpu.pc, device::memory::AccessType::Read);
++        }
++        FETCHING.store(true, std::sync::atomic::Ordering::Relaxed);
++        let r = device::memory::translate_address(device, device.cpu.pc, device::memory::AccessType::Read);
++        FETCHING.store(false, std::sync::atomic::Ordering::Relaxed);
++        r
++    }
++    #[cfg(not(psgopher))]
++    device::memory::translate_address(device, device.cpu.pc, device::memory::AccessType::Read)
++}
 diff --git a/src/device/vi.rs b/src/device/vi.rs
 index 593659b..e87bfdc 100644
 --- a/src/device/vi.rs
@@ -12713,10 +13628,10 @@ index 593659b..e87bfdc 100644
      device.vi.regs[VI_H_SYNC_REG] = 0x7ff;
      schedule_field(device, device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG]);
 diff --git a/src/lib.rs b/src/lib.rs
-index 4e51a1b..281736b 100644
+index 4e51a1b..5c3dfec 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -3,6 +3,12 @@
+@@ -3,6 +3,14 @@
  mod cheats;
  mod device;
  mod netplay;
@@ -12725,11 +13640,13 @@ index 4e51a1b..281736b 100644
 +#[cfg(psgopher)]
 +mod psgopher_http;
 +#[cfg(psgopher)]
++mod psgopher_romdb;
++#[cfg(psgopher)]
 +mod psgopher_zip;
  mod retroachievements;
  mod savestates;
  mod ui;
-@@ -19,6 +25,18 @@ use ui::android;
+@@ -19,6 +27,18 @@ use ui::android;
  #[command(author, version=env!("GIT_DESCRIBE"), about, long_about = None, arg_required_else_help = if cfg!(feature = "gui") { false } else { true })]
  pub struct Args {
      pub game: Option<String>,
@@ -12748,7 +13665,7 @@ index 4e51a1b..281736b 100644
      #[arg(short, long)]
      pub fullscreen: bool,
      #[arg(long)]
-@@ -127,6 +145,11 @@ pub fn create_runtime() -> (tokio::sync::oneshot::Sender<()>, tokio::runtime::Ha
+@@ -127,6 +147,11 @@ pub fn create_runtime() -> (tokio::sync::oneshot::Sender<()>, tokio::runtime::Ha
      let (close_tx, close_rx) = tokio::sync::oneshot::channel::<()>();
  
      std::thread::spawn(move || {
@@ -12760,7 +13677,7 @@ index 4e51a1b..281736b 100644
          let rt = tokio::runtime::Runtime::new().expect("Failed to build runtime");
          tx.send(rt.handle().clone()).unwrap();
          rt.block_on(close_rx).unwrap();
-@@ -145,14 +168,46 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
+@@ -145,14 +170,46 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
  
      ui::sdl_hints();
  
@@ -12814,7 +13731,7 @@ index 4e51a1b..281736b 100644
  
          let cheats = if let Some(cheats_file) = args.cheats {
              if let Ok(data) = std::fs::read(cheats_file)
-@@ -184,10 +239,13 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
+@@ -184,10 +241,13 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
              .transpose()?;
          let mut device = device::Device::new(true);
          device.bk2_playback = playback;
@@ -12831,7 +13748,7 @@ index 4e51a1b..281736b 100644
  
          if args.fullscreen {
              device.ui.video.fullscreen = true;
-@@ -227,7 +285,12 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
+@@ -227,7 +287,12 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
                  }
              }
  
@@ -12845,7 +13762,7 @@ index 4e51a1b..281736b 100644
                  (shutdown_tx, usb_handle, device.ui.usb) = ui::usb::init();
              }
          }
-@@ -283,9 +346,9 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
+@@ -283,9 +348,9 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
              None
          };
  
@@ -12859,10 +13776,10 @@ index 4e51a1b..281736b 100644
                  disable_expansion_pak,
 diff --git a/src/psgopher.rs b/src/psgopher.rs
 new file mode 100644
-index 0000000..514b725
+index 0000000..0a972b4
 --- /dev/null
 +++ b/src/psgopher.rs
-@@ -0,0 +1,1567 @@
+@@ -0,0 +1,1589 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Additional term (GPL-3.0 section 7(b)): keep the attribution "PSGopher by Press5elect"; see PSGopher's NOTICE.
 +//! PSGopher (PS5): the entry point the title's `main` calls, and the PS5's folders.
@@ -13336,7 +14253,7 @@ index 0000000..514b725
 +        PsgopherRomFacts {
 +            cic: crate::device::cart::rom::ipl3_model(rom),
 +            save,
-+            rumble: (game_id == "NCT") as u32, // as pif::init
++            rumble: (game_id == "NCT" || crate::psgopher_romdb::rumble_only(rom, false)) as u32, // as pif::init
 +        }
 +    });
 +    match facts {
@@ -14422,13 +15339,35 @@ index 0000000..514b725
 +    }
 +}
 +
-+/// The quick menu's Swap Pak: the next poll of player 1's controller changes its pak as Gopher64's
-+/// hotkey does (Controller Pak, Rumble Pak, Transfer Pak when it has a Game Boy ROM, again).
-+pub static PAK_SWAP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++/// The quick menu's Swap Pak: the next poll of the player's controller changes its pak as Gopher64's
++/// hotkey does (Controller Pak, Rumble Pak, Transfer Pak when it has a Game Boy ROM, again). One bit
++/// a port.
++pub static PAK_SWAP: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 +
++/// (player 1's: the quick menu before Swap Pak chose a player)
 +#[unsafe(no_mangle)]
 +pub extern "C" fn psgopher_pak_swap() {
-+    PAK_SWAP.store(true, std::sync::atomic::Ordering::Relaxed);
++    psgopher_pak_swap_port(0);
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn psgopher_pak_swap_port(port: i32) {
++    if (0..4).contains(&port) {
++        PAK_SWAP.fetch_or(1 << port, std::sync::atomic::Ordering::Relaxed);
++    }
++}
++
++/// Whether the quick menu asked for the port's pak to be swapped (and the request taken).
++pub fn pak_swap_taken(port: usize) -> bool {
++    let bit = 1u8 << (port & 3);
++    PAK_SWAP.fetch_and(!bit, std::sync::atomic::Ordering::Relaxed) & bit != 0
++}
++
++/// The quick menu's GameShark Button: the cheats' button lines (88, 89) are written at the next pass
++/// (cheats.rs).
++#[unsafe(no_mangle)]
++pub extern "C" fn psgopher_gs_button() {
++    crate::cheats::press_gs_button();
 +}
 diff --git a/src/psgopher_http.rs b/src/psgopher_http.rs
 new file mode 100644
@@ -14956,6 +15895,300 @@ index 0000000..6afd808
 +        assert_eq!(got, b"Wikipedia");
 +    }
 +}
+diff --git a/src/psgopher_romdb.rs b/src/psgopher_romdb.rs
+new file mode 100644
+index 0000000..2b7889e
+--- /dev/null
++++ b/src/psgopher_romdb.rs
+@@ -0,0 +1,288 @@
++// PSGopher - MiSTer's N64 ROM database (ps5/gamedata/mister-n64.tsv, made by ps5/tools/make-mister-db.py
++// from github.com/MiSTer-devel/N64_ROM_Database, GPL-3.0): a cartridge's save memory and paks by the MD5
++// of its whole ROM or by its header's ID and revision. Read only when a setting asks for it:
++//   PSGOPHER_ROMDB        the file's path (the title's gamedata folder)
++//   PSGOPHER_ROMDB_SAVES  "1": the save memory comes from the database where it names one (BENCH > Emulation,
++//                         Save Types), else Gopher64's own list
++//   PSGOPHER_ROMDB_PAKS   "1": Auto gives a Rumble Pak to a cartridge the database lists with a Rumble Pak
++//                         and no Controller Pak (BENCH > Controllers, Auto Pak)
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional term (GPL-3.0 section 7(b)): keep the attribution "PSGopher by Press5elect"; see NOTICE.
++
++pub const EEPROM_4K: u32 = 1;
++pub const EEPROM_16K: u32 = 2;
++pub const SRAM: u32 = 4;
++pub const SRAM_768K: u32 = 8;
++pub const FLASH: u32 = 16;
++pub const SAVES: u32 = EEPROM_4K | EEPROM_16K | SRAM | SRAM_768K | FLASH;
++pub const CPAK: u32 = 32;
++pub const RPAK: u32 = 64;
++pub const TPAK: u32 = 128;
++pub const RTC: u32 = 256;
++
++fn tag_bits(tags: &str) -> u32 {
++    tags.split('|')
++        .map(|t| match t {
++            "eeprom512" => EEPROM_4K,
++            "eeprom2k" => EEPROM_16K,
++            "sram32k" => SRAM,
++            "sram96k" => SRAM_768K,
++            "flash128k" => FLASH,
++            "cpak" => CPAK,
++            "rpak" => RPAK,
++            "tpak" => TPAK,
++            "rtc" => RTC,
++            _ => 0,
++        })
++        .fold(0, |a, b| a | b)
++}
++
++/// The database's rules: by MD5, and by ID pattern (6 bytes, b'_' matching anything) in the file's order.
++pub struct Db {
++    md5: std::collections::HashMap<[u8; 16], u32>,
++    ids: Vec<([u8; 6], u32)>,
++}
++
++pub fn parse(text: &str) -> Db {
++    let mut db = Db { md5: Default::default(), ids: Vec::new() };
++    for line in text.lines() {
++        if line.starts_with('#') {
++            continue;
++        }
++        let Some((key, tags)) = line.split_once('\t') else { continue };
++        let bits = tag_bits(tags.trim());
++        if key.len() == 32 && key.bytes().all(|c| c.is_ascii_hexdigit()) {
++            let mut m = [0u8; 16];
++            for (i, b) in m.iter_mut().enumerate() {
++                *b = u8::from_str_radix(&key[2 * i..2 * i + 2], 16).unwrap_or(0);
++            }
++            db.md5.insert(m, bits);
++        } else if key.len() == 6 && key.is_ascii() {
++            db.ids.push((key.as_bytes().try_into().unwrap(), bits));
++        }
++    }
++    db
++}
++
++/// The header's ID and revision as the database writes them: four characters (0x3B-0x3E) and the
++/// revision (0x3F) in two hexadecimal digits.
++fn header_key(rom: &[u8]) -> Option<[u8; 6]> {
++    let id = rom.get(0x3B..0x3F)?;
++    let rev = *rom.get(0x3F)?;
++    const HEX: &[u8] = b"0123456789ABCDEF";
++    Some([id[0], id[1], id[2], id[3], HEX[(rev >> 4) as usize], HEX[(rev & 15) as usize]])
++}
++
++impl Db {
++    /// The tags of the ROM: the MD5 rule when `whole` (the whole ROM is given), else the ID rule that
++    /// fixes the most characters (the file's first among equals). None when no rule matches.
++    pub fn lookup(&self, rom: &[u8], whole: bool) -> Option<u32> {
++        if whole && !self.md5.is_empty()
++            && let Some(bits) = self.md5.get(&md5(rom))
++        {
++            return Some(*bits);
++        }
++        let key = header_key(rom)?;
++        let mut best: Option<(usize, u32)> = None;
++        for (pattern, bits) in &self.ids {
++            if pattern.iter().zip(key.iter()).all(|(p, k)| *p == b'_' || p == k) {
++                let fixed = pattern.iter().filter(|p| **p != b'_').count();
++                if best.is_none_or(|(f, _)| fixed > f) {
++                    best = Some((fixed, *bits));
++                }
++            }
++        }
++        best.map(|(_, bits)| bits)
++    }
++}
++
++static DB: std::sync::Mutex<Option<(String, std::sync::Arc<Db>)>> = std::sync::Mutex::new(None);
++/// (the last whole ROM looked up: its address, length and answer, so a game's start hashes it once)
++static LAST: std::sync::Mutex<Option<(usize, usize, Option<u32>)>> = std::sync::Mutex::new(None);
++
++fn database() -> Option<std::sync::Arc<Db>> {
++    let path = std::env::var("PSGOPHER_ROMDB").ok().filter(|p| !p.is_empty())?;
++    let mut held = DB.lock().unwrap_or_else(|e| e.into_inner());
++    if let Some((p, db)) = held.as_ref()
++        && *p == path
++    {
++        return Some(db.clone());
++    }
++    let db = std::sync::Arc::new(parse(&std::fs::read_to_string(&path).ok()?));
++    *held = Some((path, db.clone()));
++    Some(db)
++}
++
++fn on(name: &str) -> bool {
++    std::env::var(name).is_ok_and(|v| v == "1")
++}
++
++/// The ROM's tags, when the database is in use; `whole` as for Db::lookup.
++fn tags(rom: &[u8], whole: bool) -> Option<u32> {
++    let db = database()?;
++    if !whole {
++        return db.lookup(rom, false);
++    }
++    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
++    if let Some((ptr, len, answer)) = *last
++        && ptr == rom.as_ptr() as usize
++        && len == rom.len()
++    {
++        return answer;
++    }
++    let answer = db.lookup(rom, true);
++    *last = Some((rom.as_ptr() as usize, rom.len(), answer));
++    answer
++}
++
++/// The save memory the database names for the ROM (PSGOPHER_ROMDB_SAVES on), as SAVES bits; None
++/// when it is off, or the database has no rule, or the rule names none (Gopher64's own list then).
++/// The game list's facts (a ROM's first 4 KB) never use it: they are kept in the list's cache, so the
++/// game page asks psgopher_romdb_facts when it shows them.
++pub fn save_bits(rom: &[u8], whole: bool) -> Option<u32> {
++    if !whole || !on("PSGOPHER_ROMDB_SAVES") {
++        return None;
++    }
++    tags(rom, whole).map(|t| t & SAVES).filter(|s| *s != 0)
++}
++
++/// Whether Auto gives the cartridge a Rumble Pak (PSGOPHER_ROMDB_PAKS on): the database lists it with
++/// a Rumble Pak and without a Controller Pak.
++pub fn rumble_only(rom: &[u8], whole: bool) -> bool {
++    whole && on("PSGOPHER_ROMDB_PAKS") && tags(rom, whole).is_some_and(|t| t & RPAK != 0 && t & CPAK == 0)
++}
++
++/// The game page's facts: for a header ID (four characters, 0x3B-0x3E) and revision, the save memory
++/// (the game list's save bits: 1 EEPROM 4 Kbit, 2 EEPROM 16 Kbit, 4 SRAM, 8 SRAM 768 Kbit, 32 Flash) when
++/// Save Types is MiSTer Database and the database names it, and whether Auto gives a Rumble Pak (Auto Pak
++/// MiSTer Database). Returns false when neither setting changes anything for the game.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn psgopher_romdb_facts(id: *const u8, revision: u8, save: *mut u32, rumble: *mut bool) -> bool {
++    if id.is_null() || save.is_null() || rumble.is_null() {
++        return false;
++    }
++    let mut head = [0u8; 0x40];
++    head[0x3B..0x3F].copy_from_slice(unsafe { std::slice::from_raw_parts(id, 4) });
++    head[0x3F] = revision;
++    let Some(t) = database().and_then(|db| db.lookup(&head, false)) else { return false };
++    let mut changed = false;
++    if on("PSGOPHER_ROMDB_SAVES") && t & SAVES != 0 {
++        let bits = t & SAVES;
++        // (the game list's bits: FLASH is 32 there)
++        unsafe { *save = (bits & !FLASH) | if bits & FLASH != 0 { 32 } else { 0 } };
++        changed = true;
++    }
++    if on("PSGOPHER_ROMDB_PAKS") && t & RPAK != 0 && t & CPAK == 0 {
++        unsafe { *rumble = true };
++        changed = true;
++    }
++    changed
++}
++
++/// MD5 (RFC 1321).
++pub fn md5(data: &[u8]) -> [u8; 16] {
++    const S: [u32; 64] = [
++        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5,
++        9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10,
++        15, 21, 6, 10, 15, 21,
++    ];
++    let k: [u32; 64] = std::array::from_fn(|i| ((i as f64 + 1.0).sin().abs() * 4294967296.0) as u32);
++    let (mut a0, mut b0, mut c0, mut d0) = (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32);
++    let mut block = |chunk: &[u8]| {
++        let m: [u32; 16] = std::array::from_fn(|i| u32::from_le_bytes(chunk[4 * i..4 * i + 4].try_into().unwrap()));
++        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
++        for i in 0..64 {
++            let (f, g) = match i / 16 {
++                0 => ((b & c) | (!b & d), i),
++                1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
++                2 => (b ^ c ^ d, (3 * i + 5) % 16),
++                _ => (c ^ (b | !d), (7 * i) % 16),
++            };
++            let f = f.wrapping_add(a).wrapping_add(k[i]).wrapping_add(m[g]);
++            a = d;
++            d = c;
++            c = b;
++            b = b.wrapping_add(f.rotate_left(S[i]));
++        }
++        a0 = a0.wrapping_add(a);
++        b0 = b0.wrapping_add(b);
++        c0 = c0.wrapping_add(c);
++        d0 = d0.wrapping_add(d);
++    };
++    let full = data.len() / 64 * 64;
++    for chunk in data[..full].chunks_exact(64) {
++        block(chunk);
++    }
++    let mut tail = data[full..].to_vec();
++    tail.push(0x80);
++    while tail.len() % 64 != 56 {
++        tail.push(0);
++    }
++    tail.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_le_bytes());
++    for chunk in tail.chunks_exact(64) {
++        block(chunk);
++    }
++    let mut out = [0u8; 16];
++    for (i, w) in [a0, b0, c0, d0].iter().enumerate() {
++        out[4 * i..4 * i + 4].copy_from_slice(&w.to_le_bytes());
++    }
++    out
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn hex(d: [u8; 16]) -> String {
++        d.iter().map(|b| format!("{b:02x}")).collect()
++    }
++
++    #[test]
++    fn md5_known_values() {
++        assert_eq!(hex(md5(b"")), "d41d8cd98f00b204e9800998ecf8427e");
++        assert_eq!(hex(md5(b"abc")), "900150983cd24fb0d6963f7d28e17f72");
++        let long = vec![b'a'; 1000];
++        assert_eq!(hex(md5(&long)), "cabe45dcc9ae5b66ba86600cca6b8ba8");
++        let s = b"12345678901234567890123456789012345678901234567890123456789012345678901234567890";
++        assert_eq!(hex(md5(s)), "57edf4a22be3c955ac49da2e2107b67a");
++    }
++
++    fn rom(id: &[u8; 4], rev: u8) -> Vec<u8> {
++        let mut r = vec![0u8; 0x1000];
++        r[0x3B..0x3F].copy_from_slice(id);
++        r[0x3F] = rev;
++        r
++    }
++
++    #[test]
++    fn rules() {
++        let db = parse(
++            "# comment\nNK4J00\tsram32k|rpak\nNK4___\teeprom2k|rpak\n_D6___\teeprom2k|rpak\nNSM___\teeprom512\n\
++             NQ2___\tcpak|rpak\nNCT___\trpak\n",
++        );
++        assert_eq!(db.lookup(&rom(b"NK4J", 0), false), Some(SRAM | RPAK));
++        assert_eq!(db.lookup(&rom(b"NK4J", 2), false), Some(EEPROM_16K | RPAK));
++        assert_eq!(db.lookup(&rom(b"NK4E", 0), false), Some(EEPROM_16K | RPAK));
++        assert_eq!(db.lookup(&rom(b"CD6J", 0), false), Some(EEPROM_16K | RPAK));
++        assert_eq!(db.lookup(&rom(b"NQ2E", 0), false), Some(CPAK | RPAK));
++        assert_eq!(db.lookup(&rom(b"NZZE", 0), false), None);
++        let r = rom(b"NZZE", 0);
++        let by_md5 = parse(&format!("{}\tflash128k\nNZZ___\teeprom512\n", hex(md5(&r))));
++        assert_eq!(by_md5.lookup(&r, true), Some(FLASH));
++        assert_eq!(by_md5.lookup(&r, false), Some(EEPROM_4K));
++    }
++
++    #[test]
++    fn the_shipped_file() {
++        // (PSGOPHER_TEST_ROMDB: the file's path; ps5/tests/run-host-tests.sh sets it)
++        let Ok(path) = std::env::var("PSGOPHER_TEST_ROMDB") else { return };
++        let text = std::fs::read_to_string(path).expect("the database file");
++        let db = parse(&text);
++        assert!(db.ids.len() > 400 && db.md5.len() > 800);
++        assert_eq!(db.lookup(&rom(b"NK4E", 0), false).map(|t| t & SAVES), Some(EEPROM_16K));
++        assert_eq!(db.lookup(&rom(b"NK4J", 0), false).map(|t| t & SAVES), Some(SRAM));
++        assert_eq!(db.lookup(&rom(b"NX7E", 0), false).map(|t| t & SAVES), Some(EEPROM_16K));
++        assert_eq!(db.lookup(&rom(b"NPHE", 0), false).map(|t| t & SAVES), Some(FLASH));
++        assert_eq!(db.lookup(&rom(b"NCTE", 0), false).map(|t| t & (CPAK | RPAK)), Some(RPAK));
++    }
++}
 diff --git a/src/psgopher_zip.rs b/src/psgopher_zip.rs
 new file mode 100644
 index 0000000..00cebab
@@ -15405,7 +16638,7 @@ index 7546f39..051af2a 100644
      }
  
 diff --git a/src/ui/input.rs b/src/ui/input.rs
-index 34c6d92..9a137c5 100644
+index 34c6d92..36832f3 100644
 --- a/src/ui/input.rs
 +++ b/src/ui/input.rs
 @@ -307,7 +307,9 @@ fn handle_joystick_events(ui: &mut ui::Ui) {
@@ -15455,9 +16688,9 @@ index 34c6d92..9a137c5 100644
          }
      } else {
          let mut pak_change_pressed = false;
-+        // PSGopher: the quick menu's Swap Pak, for player 1
++        // PSGopher: the quick menu's Swap Pak, for the player it chose
 +        #[cfg(target_vendor = "sie")]
-+        if channel == 0 && crate::psgopher::PAK_SWAP.swap(false, std::sync::atomic::Ordering::Relaxed) {
++        if crate::psgopher::pak_swap_taken(channel) {
 +            pak_change_pressed = true;
 +        }
          for input in profile.inputs[ui::input_profile::HOTKEY].iter() {
@@ -15473,7 +16706,7 @@ index 34c6d92..9a137c5 100644
                      if gamepad.is_null() {
                          eprintln!("could not connect gamepad: {}", u32::from(joystick_id))
 diff --git a/src/ui/storage.rs b/src/ui/storage.rs
-index 0fe2469..11be6c6 100644
+index 0fe2469..199860f 100644
 --- a/src/ui/storage.rs
 +++ b/src/ui/storage.rs
 @@ -98,7 +98,7 @@ impl Saves {
@@ -15485,7 +16718,7 @@ index 0fe2469..11be6c6 100644
      if let Ok(header_type) = std::str::from_utf8(rom[0x3C..0x3E].try_into().unwrap())
          && header_type == "ED"
      {
-@@ -111,6 +111,11 @@ fn get_save_type(rom: &[u8], game_id: &str) -> Vec<SaveTypes> {
+@@ -111,9 +111,31 @@ fn get_save_type(rom: &[u8], game_id: &str) -> Vec<SaveTypes> {
              4 => return vec![SaveTypes::Sram768k],
              5 => return vec![SaveTypes::Flash],
              6 => return vec![SaveTypes::Sram1m],
@@ -15497,7 +16730,27 @@ index 0fe2469..11be6c6 100644
              _ => panic!("Unknown save type: {save_type}"),
          }
      }
-@@ -256,6 +261,9 @@ pub fn init(ui: &mut ui::Ui, rom: &[u8]) {
++    // PSGopher: the save memory MiSTer's database names for the cartridge (BENCH > Emulation, Save
++    // Types: MiSTer Database; off by default), by the whole ROM's MD5 or its ID and revision
++    #[cfg(psgopher)]
++    if let Some(bits) = crate::psgopher_romdb::save_bits(rom, rom.len() > 0x1000) {
++        use crate::psgopher_romdb as db;
++        return [
++            (db::EEPROM_4K, SaveTypes::Eeprom4k),
++            (db::EEPROM_16K, SaveTypes::Eeprom16k),
++            (db::SRAM, SaveTypes::Sram),
++            (db::SRAM_768K, SaveTypes::Sram768k),
++            (db::FLASH, SaveTypes::Flash),
++        ]
++        .into_iter()
++        .filter(|(bit, _)| bits & bit != 0)
++        .map(|(_, t)| t)
++        .collect();
++    }
+     match game_id {
+         "NB7" | // Banjo-Tooie [Banjo to Kazooie no Daiboken 2 (J)]
+         "NGT" | // City Tour GrandPrix - Zen Nihon GT Senshuken
+@@ -256,6 +278,9 @@ pub fn init(ui: &mut ui::Ui, rom: &[u8]) {
          "{}-{}.state{}",
          prefix, ui.game_hash, ui.storage.save_state_slot
      ));
@@ -15507,7 +16760,7 @@ index 0fe2469..11be6c6 100644
  }
  
  pub fn load_saves(ui: &mut ui::Ui, netplay: &mut Option<netplay::Netplay>, cic_seed: u8) {
-@@ -476,6 +484,8 @@ pub fn write_saves(device: &mut device::Device) {
+@@ -476,6 +501,8 @@ pub fn write_saves(device: &mut device::Device) {
  }
  
  pub fn save_event(device: &mut device::Device) {

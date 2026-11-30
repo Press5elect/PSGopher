@@ -60,6 +60,9 @@ struct TitleSettings {
 	int rspParallel{ 0 };        // 0 Original (Gopher64's RSP bursts on the emulation thread), 1 Parallel (each task on a second core), 2 Recompiler (Parallel, each task in ParaLLEl-RSP's recompiled code) (PSGOPHER_RSP_PARALLEL)
 	int cpuRecompiler{ 0 };      // 0 Original (Gopher64's VR4300 interpreter), 1 Recompiler (cpu_jit.rs: the interpreter's results, cycle for cycle), 2 Fast Recompiler (cpu_jit_fast.rs: no instruction cache emulated) (PSGOPHER_CPU_JIT off/on/fast)
 	int idleThread{ 0 };         // 0 run an idle thread's osYieldThread loop, 1 skip it to the next event (PSGOPHER_IDLE_YIELD)
+	int saveTypes{ 0 };          // 0 Gopher64's list of save memory by game, 1 MiSTer's database where it names one (PSGOPHER_ROMDB_SAVES)
+	int autoPak{ 0 };            // 0 Auto is Gopher64's (a Controller Pak), 1 a Rumble Pak where MiSTer's database lists only that (PSGOPHER_ROMDB_PAKS)
+	int ignoreTlb{ 0 };          // 1: a load or store that misses the TLB is skipped without the exception (PSGOPHER_IGNORE_TLB)
 	int viTiming{ 0 };           // 0 accurate (the field as the VI's registers give it), 1 compatible (a field shorter than a TV's lasts 1/60 s) (PSGOPHER_VI_TIMING)          // 0 accurate (the CPU's memory stalls charged), 1 fast (left out) (PSGOPHER_CPU_TIMING)          // 0 accurate (Gopher64's model of the RDP's speed), 1 instant (PSGOPHER_RDP_TIMING)     // the clock with Overclock N64 CPU on: 0 125 MHz (Gopher64's), 1 150, 2 187.5, 3 250, 4 281.25, 5 375, 6 468.75 (PSGOPHER_OVERCLOCK_HZ)
 	int downsample{ 0 };         // steps the upscaled picture is scaled down by, 0..3 (PSGOPHER_DOWNSAMPLE); SSAA
 	                             // downscaling takes it all the way, whatever this says

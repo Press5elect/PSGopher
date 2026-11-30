@@ -57,7 +57,10 @@ RSP's Recompiler mode is ParaLLEl-RSP (Hans-Kristian Arntzen, MIT or LGPL-3.0, u
 licence in the title folder's licenses/MIT-ParaLLEl-RSP.txt) with GNU Lightning (the Free Software
 Foundation, Paulo César Pereira de Andrade et al, LGPL-3.0-or-later; licenses/LGPL-3.0-GNU-Lightning.txt),
 from github.com/Themaister/parallel-rsp at the pin in ps5/tools/fetch-parallel-rsp.sh, with
-PSGopher's changes in ps5/patches/parallel-rsp/ps5.patch. Frame generation (ps5/framegen, Crux2's) runs
+PSGopher's changes in ps5/patches/parallel-rsp/ps5.patch. The save memory and pak facts of
+ps5/gamedata/mister-n64.tsv (the title folder's gamedata/mister-n64.tsv) are made by
+ps5/tools/make-mister-db.py from MiSTer's N64 ROM database (github.com/MiSTer-devel/N64_ROM_Database,
+the MiSTer-devel contributors, GPL-3.0), at the revision named in the file, its comments left out. Frame generation (ps5/framegen, Crux2's) runs
 AMD's FidelityFX SDK 2.3.0 optical flow (AMD, MIT; licenses/MIT-AMD-FidelityFX-SDK.txt) and carries
 NVIDIA Image Scaling v1.0.3 (NVIDIA, MIT; licenses/MIT-NVIDIA-Image-Scaling.txt). Its MihawkGen method is
 Mihawk's PS5_MihawkGen (GPL-3.0-or-later, its trained network included; ps5/framegen/third_party/mihawkgen,

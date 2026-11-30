@@ -138,10 +138,16 @@ void TitleSettings::load()
 			cpuRecompiler = !strcmp(value, "fast") ? 2 : (!strcmp(value, "exact") || !strcmp(value, "on")) ? 1 : 0;
 		else if (!strcmp(key, "idle_thread"))
 			idleThread = !strcmp(value, "skip") ? 1 : 0;
+		else if (!strcmp(key, "save_types"))
+			saveTypes = !strcmp(value, "mister") ? 1 : 0;
+		else if (!strcmp(key, "auto_pak"))
+			autoPak = !strcmp(value, "mister") ? 1 : 0;
+		else if (!strcmp(key, "ignore_tlb"))
+			ignoreTlb = !strcmp(value, "on") ? 1 : 0;
 		else if (!strcmp(key, "cpu_timing"))
 			cpuTiming = !strcmp(value, "fast") ? 1 : 0;
 		else if (!strcmp(key, "rdp_timing"))
-			rdpTiming = !strcmp(value, "instant") ? 1 : 0;
+			rdpTiming = !strcmp(value, "instant") ? 1 : !strcmp(value, "detailed") ? 2 : 0;
 		else if (!strcmp(key, "overclock_speed"))
 			overclockSpeed = std::clamp(atoi(value), 0, 6);
 		else if (!strcmp(key, "deinterlace"))
@@ -296,7 +302,8 @@ bool TitleSettings::save() const
 		         "# /data/psgopher/data/64dd\n"
 		         "dd_ipl = %s\n"
 		         "# rdp_timing: accurate (the RDP takes the time Gopher64's model gives its drawing; heavy scenes lag as on an\n"
-		         "# N64) or instant (drawing takes no emulated time, as in most emulators)\n"
+		         "# N64), instant (drawing takes no emulated time, as in most emulators) or detailed (PSGopher's model of the\n"
+		         "# RDP's memory traffic, fitted to measurements of the hardware: slower drawing than accurate's)\n"
 		         "rdp_timing = %s\n"
 		         "# cpu_timing: accurate (the CPU waits for memory as an N64's does: cache fills, uncached memory, cartridge\n"
 		         "# reads) or fast (those waits left out, as in most emulators)\n"
@@ -306,9 +313,19 @@ bool TitleSettings::save() const
 		         "vi_timing = %s\n"
 		         "# idle_thread: run (an idle thread that only gives the CPU back to libultra, in a loop, is run as it is) or\n"
 		         "# skip (while no other thread can run, the time goes straight to the next event, as for an idle loop)\n"
-		         "idle_thread = %s\n",
-		         overclockSpeed, ddIpl.c_str(), rdpTiming ? "instant" : "accurate", cpuTiming ? "fast" : "accurate", viTiming ? "compatible" : "accurate",
-		         idleThread ? "skip" : "run");
+		         "idle_thread = %s\n"
+		         "# save_types: gopher64 (Gopher64's list of the games' save memory; any other game has a 4 Kbit EEPROM and SRAM) or\n"
+		         "# mister (MiSTer's N64 ROM database, gamedata/mister-n64.tsv, where it names the save memory)\n"
+		         "save_types = %s\n"
+		         "# auto_pak: gopher64 (the pak_N setting auto is a Controller Pak) or mister (a Rumble Pak for a cartridge MiSTer's\n"
+		         "# database lists with a Rumble Pak and no Controller Pak)\n"
+		         "auto_pak = %s\n"
+		         "# ignore_tlb: off (a load or a store whose address the TLB does not map raises the N64's exception) or on (it\n"
+		         "# is skipped, as some emulators do; some romhacks rely on it)\n"
+		         "ignore_tlb = %s\n",
+		         overclockSpeed, ddIpl.c_str(), rdpTiming == 1 ? "instant" : rdpTiming == 2 ? "detailed" : "accurate", cpuTiming ? "fast" : "accurate", viTiming ? "compatible" : "accurate",
+		         idleThread ? "skip" : "run", saveTypes ? "mister" : "gopher64", autoPak ? "mister" : "gopher64",
+		         ignoreTlb ? "on" : "off");
 	}
 	{
 		static const char *const kPakWords[] = { "auto", "controller", "rumble", "none" };
@@ -406,13 +423,16 @@ const Field kFields[] = {
 	{ "cpu_timing", [](const TitleSettings &t) -> int64_t { return t.cpuTiming; }, [](TitleSettings &t, int64_t v) { t.cpuTiming = v ? 1 : 0; } },
 	{ "cpu_recompiler", [](const TitleSettings &t) -> int64_t { return t.cpuRecompiler; }, [](TitleSettings &t, int64_t v) { t.cpuRecompiler = (int)std::clamp<int64_t>(v, 0, 2); } },
 	{ "idle_thread", [](const TitleSettings &t) -> int64_t { return t.idleThread; }, [](TitleSettings &t, int64_t v) { t.idleThread = v ? 1 : 0; } },
+	{ "save_types", [](const TitleSettings &t) -> int64_t { return t.saveTypes; }, [](TitleSettings &t, int64_t v) { t.saveTypes = v ? 1 : 0; } },
+	{ "auto_pak", [](const TitleSettings &t) -> int64_t { return t.autoPak; }, [](TitleSettings &t, int64_t v) { t.autoPak = v ? 1 : 0; } },
+	{ "ignore_tlb", [](const TitleSettings &t) -> int64_t { return t.ignoreTlb; }, [](TitleSettings &t, int64_t v) { t.ignoreTlb = v ? 1 : 0; } },
 	{ "rsp_parallel", [](const TitleSettings &t) -> int64_t { return t.rspParallel; },
 	  [](TitleSettings &t, int64_t v) { t.rspParallel = (int)std::clamp<int64_t>(v, 0, 2); } },
 	{ "pak_1", [](const TitleSettings &t) -> int64_t { return t.pak[0]; }, [](TitleSettings &t, int64_t v) { t.pak[0] = (int)std::clamp<int64_t>(v, 0, 3); } },
 	{ "pak_2", [](const TitleSettings &t) -> int64_t { return t.pak[1]; }, [](TitleSettings &t, int64_t v) { t.pak[1] = (int)std::clamp<int64_t>(v, 0, 3); } },
 	{ "pak_3", [](const TitleSettings &t) -> int64_t { return t.pak[2]; }, [](TitleSettings &t, int64_t v) { t.pak[2] = (int)std::clamp<int64_t>(v, 0, 3); } },
 	{ "pak_4", [](const TitleSettings &t) -> int64_t { return t.pak[3]; }, [](TitleSettings &t, int64_t v) { t.pak[3] = (int)std::clamp<int64_t>(v, 0, 3); } },
-	{ "rdp_timing", [](const TitleSettings &t) -> int64_t { return t.rdpTiming; }, [](TitleSettings &t, int64_t v) { t.rdpTiming = v ? 1 : 0; } },
+	{ "rdp_timing", [](const TitleSettings &t) -> int64_t { return t.rdpTiming; }, [](TitleSettings &t, int64_t v) { t.rdpTiming = (int)std::clamp<int64_t>(v, 0, 2); } },
 	{ "overclock_speed", [](const TitleSettings &t) -> int64_t { return t.overclockSpeed; },
 	  [](TitleSettings &t, int64_t v) { t.overclockSpeed = (int)std::clamp<int64_t>(v, 0, 6); } },
 	{ "deinterlace", [](const TitleSettings &t) -> int64_t { return t.deinterlace; }, [](TitleSettings &t, int64_t v) { t.deinterlace = v == 1 ? 1 : 0; } },
@@ -508,13 +528,19 @@ void TitleSettings::applyHdr() const
 	/* the 64DD IPL chosen in BENCH: read when a disk starts (lib.rs) */
 	setenv("PSGOPHER_DD_IPL", ddIpl.c_str(), 1);
 	/* the RDP's timing: read when the game's renderer starts (rdp_init logs it) */
-	setenv("PSGOPHER_RDP_TIMING", rdpTiming ? "instant" : "accurate", 1);
+	setenv("PSGOPHER_RDP_TIMING", rdpTiming == 1 ? "instant" : rdpTiming == 2 ? "detailed" : "accurate", 1);
 	/* the CPU's memory stalls: read when the game's CPU starts (cpu.rs) */
 	setenv("PSGOPHER_CPU_TIMING", cpuTiming ? "fast" : "accurate", 1);
 	/* the VI's field length: read when the game's VI starts (vi.rs) */
 	setenv("PSGOPHER_VI_TIMING", viTiming ? "compatible" : "accurate", 1);
 	/* an idle thread's yield loop: read when the game's CPU starts (cpu.rs) */
 	setenv("PSGOPHER_IDLE_YIELD", idleThread ? "skip" : "run", 1);
+	/* MiSTer's N64 ROM database for the save memory and Auto's pak: read when the game's saves and PIF start
+	 * (psgopher_romdb.rs; PSGOPHER_ROMDB, the file's path, is set once the title folder is known: menu.cpp) */
+	setenv("PSGOPHER_ROMDB_SAVES", saveTypes ? "1" : "0", 1);
+	setenv("PSGOPHER_ROMDB_PAKS", autoPak ? "1" : "0", 1);
+	/* TLB misses of loads and stores: read when the game's CPU starts (cpu.rs, tlb.rs) */
+	setenv("PSGOPHER_IGNORE_TLB", ignoreTlb ? "1" : "0", 1);
 	/* the RSP's tasks: read when the game's RSP starts (rsp_parallel.rs) */
 	setenv("PSGOPHER_RSP_PARALLEL", rspParallel == 2 ? "recompiler" : rspParallel ? "on" : "off", 1);
 	say("rsp: %s", rspParallel == 2 ? "recompiler (each task on a second core, in ParaLLEl-RSP's recompiled code)"

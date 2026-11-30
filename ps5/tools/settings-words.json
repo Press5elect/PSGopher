@@ -343,5 +343,17 @@
  "console.exit": {
   "label": "written",
   "choices": "written"
+ },
+ "save_types": {
+  "label": "written",
+  "choices": "written"
+ },
+ "auto_pak": {
+  "label": "written",
+  "choices": "written"
+ },
+ "ignore_tlb": {
+  "label": "written",
+  "choices": "written"
  }
 }

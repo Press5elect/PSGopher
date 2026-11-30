@@ -1321,6 +1321,7 @@ void startShares(const std::string &titleDir)
 	g_titleDir = titleDir;
 	pakUseFile(titleDir + "/gamedata/expansion-pak.tsv");
 	noIntroUseFile(titleDir + "/gamedata/nointro-ids.tsv");
+	setenv("PSGOPHER_ROMDB", (titleDir + "/gamedata/mister-n64.tsv").c_str(), 1); /* (psgopher_romdb.rs) */
 	static std::string shadow;
 	shadow = titleDir + "/sce_sys/param.json";
 	ps5vfs_set_shadow_path(shadow.c_str());

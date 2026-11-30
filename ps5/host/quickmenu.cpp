@@ -59,6 +59,8 @@ int psgopher_overlay_texture(uint32_t id, int width, int height, const void *rgb
 void psgopher_overlay_texture_free(uint32_t id);
 void psgopher_overlay_size(int *width, int *height);
 void psgopher_pak_swap(void) __attribute__((weak));
+void psgopher_pak_swap_port(int port) __attribute__((weak));
+void psgopher_gs_button(void) __attribute__((weak));
 void psgopher_overlay_present(const psgopher_overlay_vertex *vertices, uint32_t vertex_count, const uint32_t *indices,
                               uint32_t index_count, const psgopher_overlay_command *commands, uint32_t command_count);
 void psgopher_overlay_set(const psgopher_overlay_vertex *vertices, uint32_t vertex_count, const uint32_t *indices,
@@ -124,6 +126,7 @@ struct QuickMenu {
    Page page = Page::Main;
    int cursor = 0;
    bool stats_on = false;
+   int swap_player = 0; /* Swap Pak's player, 0-3 (◄ ►) */
    bool done = false;
    psgopher_quickmenu_answer answer = { 0, 0 };
 
@@ -196,7 +199,9 @@ void QuickMenu::draw(const struct pad &p, float scale)
       snprintf(kept_text, sizeof(kept_text), "%d kept", kept());
       items.push_back({ "Load a probe", kept_text, kept() > 0, -2, 0 });
       items.push_back({ "Stats overlay", stats_on ? "on" : "off", true, -4, 0 });
-      items.push_back({ "Swap pak", "player 1", psgopher_pak_swap != nullptr, -5, 0 });
+      items.push_back({ "Swap pak", "\xE2\x97\x84 player " + std::to_string(swap_player + 1) + " \xE2\x96\xBA",
+                        psgopher_pak_swap_port != nullptr, -5, 0 });
+      items.push_back({ "GameShark button", "the cheats' button codes", psgopher_gs_button != nullptr, -6, 0 });
       items.push_back({ "Press reset", "the board's button", true, 3, 0 });
       items.push_back({ "Eject cartridge", "back to the board", true, 4, 0 });
    } else {
@@ -217,6 +222,8 @@ void QuickMenu::draw(const struct pad &p, float scale)
       cursor = (cursor + 1) % n;
    if (p.pressed & PAD_UP)
       cursor = (cursor + n - 1) % n;
+   if ((p.pressed & (PAD_LEFT | PAD_RIGHT)) && page == Page::Main && items[cursor].action == -5)
+      swap_player = (swap_player + ((p.pressed & PAD_RIGHT) ? 1 : 3)) % 4; /* (◄ ►: the player whose pak) */
    if (p.pressed & PAD_CIRCLE) {
       if (page == Page::Main)
          finish(0);
@@ -240,8 +247,13 @@ void QuickMenu::draw(const struct pad &p, float scale)
          cursor = 0;
       } else if (it.action == -5) {
          /* as Gopher64's pak hotkey: Controller Pak, Rumble Pak (and the Transfer Pak), with its message */
-         if (psgopher_pak_swap)
-            psgopher_pak_swap();
+         if (psgopher_pak_swap_port)
+            psgopher_pak_swap_port(swap_player);
+         finish(0);
+      } else if (it.action == -6) {
+         /* the GameShark's button: its codes written at the cheats' next pass, once a press */
+         if (psgopher_gs_button)
+            psgopher_gs_button();
          finish(0);
       } else if (it.action == -4) {
          stats_on = !stats_on;

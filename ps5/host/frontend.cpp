@@ -21,6 +21,8 @@
 #include <sys/stat.h>
 
 /* the 64DD IPL Gopher64 would take from data/64dd (psgopher.rs; it makes the folder) */
+/* MiSTer's database's facts for a game page (psgopher_romdb.rs; absent from the PC's interface tests) */
+extern "C" bool psgopher_romdb_facts(const uint8_t *id, uint8_t revision, uint32_t *save, bool *rumble) __attribute__((weak));
 extern "C" int psgopher_dd_ipl(int region, char *buffer, size_t size) __attribute__((weak));
 extern "C" {
 #include "platform.h"
@@ -875,12 +877,18 @@ void Frontend::panel(ImDrawList *dl, const FrontendFonts &f, const Game &g, bool
 	else
 		snprintf(rom_size, sizeof(rom_size), "-");
 	const PakView pak = pakView(g);
+	/* the save memory and Auto's pak as MiSTer's database gives them, when BENCH asks for it (the list's
+	 * cached facts are Gopher64's) */
+	uint32_t save = g.save;
+	bool rumble = g.rumble;
+	if (g.facts && g.id.size() == 4 && psgopher_romdb_facts)
+		psgopher_romdb_facts(reinterpret_cast<const uint8_t *>(g.id.data()), (uint8_t)g.revision, &save, &rumble);
 	const std::string facts[8][2] = {
 		{ "GAME ID", g.facts && !g.id.empty() ? g.id : "-" },
 		{ "ROM", rom_size },
 		{ "LOCKOUT CHIP", g.facts ? cicText(g.cic) : "-" },
-		{ "SAVE MEMORY", g.facts ? saveText(g.save) : "-" },
-		{ "PAK", g.facts ? (g.rumble ? "Rumble" : "Controller Pak") : "-" },
+		{ "SAVE MEMORY", g.facts ? saveText(save) : "-" },
+		{ "PAK", g.facts ? (rumble ? "Rumble" : "Controller Pak") : "-" },
 		{ "REGION", regionName(regionOf(g)).empty() ? "-" : regionName(regionOf(g)) },
 		{ "EXPANSION PAK", g.facts || !g.crc.empty() ? pakFactText(pak.info.status) : "-" },
 		{ "N64 MEMORY", pak.on ? "8 MB" : "4 MB" },
@@ -1952,8 +1960,8 @@ void Frontend::bench(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f
 		s.rows.push_back(field_row("expansion_pak", "Expansion Pak", "Selects whether the N64 has the 8 MB it has with the Expansion Pak or its standard 4 MB. Auto turns it on, except for a game that misbehaves with it. Some games need the Expansion Pak, and a few misbehave with it.",
 		                           { { "Auto", PakAuto }, { "On", PakOn }, { "Off", PakOff } }, PakAuto));
 		s.rows.push_back(field_row("rdp_timing", "RDP Timing",
-		                           "Selects how long the emulated RDP takes to draw. Accurate gives drawing the time the N64 would take, so heavy scenes slow down as on the console. Instant finishes drawing at once, as most emulators do, which can raise the frame rate of heavy games and romhacks.",
-		                           { { "Accurate", 0 }, { "Instant", 1 } }, 0));
+		                           "Selects how long the emulated RDP takes to draw. Accurate gives drawing the time the N64 would take, so heavy scenes slow down as on the console, and Detailed also counts its memory traffic, so they slow down more. Instant finishes drawing at once, as most emulators do.",
+		                           { { "Accurate", 0 }, { "Instant", 1 }, { "Detailed", 2 } }, 0));
 		s.rows.push_back(field_row("cpu_timing", "CPU Timing",
 		                           "Selects whether the emulated CPU waits for memory as the N64's does. Accurate charges its cache fills, uncached memory and cartridge reads, so heavy code runs at the N64's speed. Fast leaves those waits out, as most emulators do, which can raise the frame rate of romhacks made on them.",
 		                           { { "Accurate", 0 }, { "Fast", 1 } }, 0));
@@ -1969,6 +1977,12 @@ void Frontend::bench(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f
 		s.rows.push_back(field_row("idle_thread", "Idle Thread",
 		                           "Selects how a game's idle thread is run when it only hands the CPU back in a loop. Run runs every turn of the loop, which costs more processing the faster the clock. Skip goes straight to the next event, as for an ordinary idle loop, which keeps fast clocks smooth.",
 		                           { { "Run", 0 }, { "Skip", 1 } }, 0));
+		s.rows.push_back(field_row("save_types", "Save Types",
+		                           "Selects how a game's save memory is chosen. Gopher64 knows the save memory of a short list of games and gives every other game both kinds of small save memory. MiSTer Database looks the game up in MiSTer's N64 ROM database, which knows many more.",
+		                           { { "Gopher64", 0 }, { "MiSTer Database", 1 } }, 0));
+		s.rows.push_back(field_row("ignore_tlb", "Ignore TLB Exceptions",
+		                           "When enabled, a load or a store at an address the N64's memory map does not hold is skipped, as some emulators do, instead of stopping the game with an exception. Some romhacks rely on it. Turn it on only for such a game.",
+		                           { { "Off", 0 }, { "On", 1 } }, 0));
 		{
 			/* the 64DD's IPL: Gopher64 takes the first 4 MB file in data/64dd whose region suits the disk */
 			Row r;
@@ -2059,6 +2073,10 @@ void Frontend::bench(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f
 					host_.set_text(profile_keys[i].c_str(), profiles[v]);
 			};
 			s.rows.push_back(prof);
+			if (i == 0)
+				s.rows.push_back(field_row("auto_pak", "Auto Pak",
+				                           "Selects the pak a port set to Auto gets. Gopher64 gives a Controller Pak. MiSTer Database gives a Rumble Pak to the games that MiSTer's N64 ROM database lists with a Rumble Pak and no Controller Pak.",
+				                           { { "Gopher64", 0 }, { "MiSTer Database", 1 } }, 0));
 			static std::string pak_keys[4];
 			pak_keys[i] = "pak_" + n;
 			s.rows.push_back(field_row(pak_keys[i], "Port " + n + " \xC2\xB7 Pak",

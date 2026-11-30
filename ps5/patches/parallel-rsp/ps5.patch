@@ -551,7 +551,7 @@ index 6647d58..039462c 100644
  #endif
  			break;
 diff --git a/rsp_jit.cpp b/rsp_jit.cpp
-index 2052404..0c07e96 100644
+index 2052404..63e6213 100644
 --- a/rsp_jit.cpp
 +++ b/rsp_jit.cpp
 @@ -1,11 +1,18 @@
@@ -584,24 +584,146 @@ index 2052404..0c07e96 100644
  		auto disasm = disassemble(pc, instr);
  		disasm += " (" + std::to_string(hash_registers(state)) + ") (" + std::to_string(hash_dmem(state)) + ")";
  		puts(disasm.c_str());
-@@ -852,6 +863,16 @@ void CPU::jit_instruction(jit_state_t *_jit, uint32_t pc, uint32_t instr,
+@@ -477,8 +488,34 @@ int CPU::enter(uint32_t pc)
+ 	return ret;
+ }
+ 
++#ifdef PSGOPHER_INTEGRATION
++// PSGopher: count instructions to the task's count (a scratch register: never written back to sr[]).
++// Called while the register cache may still be used, before a run's code can leave it: a branch, a
++// jump, a label, a block's end or exit, or a call that reads the count.
++void CPU::jit_psg_add(jit_state_t *_jit, unsigned count)
++{
++	if (!count)
++		return;
++	unsigned count_reg = regs.modify_mips_register(_jit, RegisterCache::SCRATCH_REGISTER0);
++	jit_ldxi_l(count_reg, JIT_REGISTER_STATE, offsetof(CPUState, psg_instructions));
++	jit_addi(count_reg, count_reg, count);
++	jit_stxi_l(offsetof(CPUState, psg_instructions), JIT_REGISTER_STATE, count_reg);
++	regs.unlock_mips_register(RegisterCache::SCRATCH_REGISTER0);
++}
++
++void CPU::jit_psg_flush(jit_state_t *_jit)
++{
++	jit_psg_add(_jit, psg_pending);
++	psg_pending = 0;
++}
++#define PSG_FLUSH() jit_psg_flush(_jit)
++#else
++#define PSG_FLUSH() ((void)0)
++#endif
++
+ void CPU::jit_end_of_block(jit_state_t *_jit, uint32_t pc, const CPU::InstructionInfo &last_info)
+ {
++	PSG_FLUSH();
+ 	// If we run off the end of a block with a pending delay slot, we need to move it to CPUState.
+ 	// We always branch to the next PC, and the delay slot will be handled after the first instruction in next block.
+ 
+@@ -517,6 +554,7 @@ void CPU::jit_handle_impossible_delay_slot(jit_state_t *_jit, const InstructionI
+                                            const InstructionInfo &last_info, uint32_t base_pc,
+                                            uint32_t end_pc)
+ {
++	PSG_FLUSH();
+ 	unsigned cond_branch_reg = regs.load_mips_register_noext(_jit, RegisterCache::COND_BRANCH_TAKEN);
+ 	unsigned scratch_reg = regs.modify_mips_register(_jit, RegisterCache::SCRATCH_REGISTER0);
+ 	unsigned illegal_cond_reg = regs.modify_mips_register(_jit, RegisterCache::SCRATCH_REGISTER1);
+@@ -581,6 +619,7 @@ void CPU::jit_handle_impossible_delay_slot(jit_state_t *_jit, const InstructionI
+ void CPU::jit_handle_delay_slot(jit_state_t *_jit, const InstructionInfo &last_info,
+                                 uint32_t base_pc, uint32_t end_pc)
+ {
++	PSG_FLUSH();
+ 	unsigned scratch_cond_reg = 0;
+ 	if (last_info.conditional)
+ 	{
+@@ -646,6 +685,7 @@ void CPU::jit_handle_delay_slot(jit_state_t *_jit, const InstructionInfo &last_i
+ void CPU::jit_exit(jit_state_t *_jit, uint32_t pc, const InstructionInfo &last_info,
+                    ReturnMode mode, bool first_instruction)
+ {
++	PSG_FLUSH();
+ 	regs.flush_register_window(_jit);
+ 	jit_movi(JIT_REGISTER_MODE, mode);
+ 	jit_exit_dynamic(_jit, pc, last_info, first_instruction);
+@@ -654,6 +694,17 @@ void CPU::jit_exit(jit_state_t *_jit, uint32_t pc, const InstructionInfo &last_i
+ void CPU::jit_exit_dynamic(jit_state_t *_jit, uint32_t pc, const InstructionInfo &last_info, bool first_instruction)
+ {
+ 	// We must not touch REGISTER_MODE / TMP1 here, fortunately we don't need to.
++#ifdef PSGOPHER_INTEGRATION
++	// PSGopher: an exit after a call (MFC0, MTC0): the run so far counted on this path alone (the
++	// register window is flushed and NEXT_PC not yet set: it is free); the code that goes on keeps
++	// counting it
++	if (psg_pending)
++	{
++		jit_ldxi_l(JIT_REGISTER_NEXT_PC, JIT_REGISTER_STATE, offsetof(CPUState, psg_instructions));
++		jit_addi(JIT_REGISTER_NEXT_PC, JIT_REGISTER_NEXT_PC, psg_pending);
++		jit_stxi_l(offsetof(CPUState, psg_instructions), JIT_REGISTER_STATE, JIT_REGISTER_NEXT_PC);
++	}
++#endif
+ 	if (first_instruction)
+ 	{
+ 		// Need to consider that we need to move delay slot to PC.
+@@ -852,6 +903,10 @@ void CPU::jit_instruction(jit_state_t *_jit, uint32_t pc, uint32_t instr,
                            InstructionInfo &info, const InstructionInfo &last_info,
                            bool first_instruction, bool next_instruction_is_branch_target)
  {
 +#ifdef PSGOPHER_INTEGRATION
-+	// PSGopher: one more instruction run (a scratch register: never written back to sr[])
-+	{
-+		unsigned count_reg = regs.modify_mips_register(_jit, RegisterCache::SCRATCH_REGISTER0);
-+		jit_ldxi_l(count_reg, JIT_REGISTER_STATE, offsetof(CPUState, psg_instructions));
-+		jit_addi(count_reg, count_reg, 1);
-+		jit_stxi_l(offsetof(CPUState, psg_instructions), JIT_REGISTER_STATE, count_reg);
-+		regs.unlock_mips_register(RegisterCache::SCRATCH_REGISTER0);
-+	}
++	// PSGopher: one more instruction run, added to the task's count where it can be seen (jit_psg_flush)
++	psg_pending++;
 +#endif
  #ifdef TRACE
  	regs.flush_register_window(_jit);
  	jit_begin_call(_jit);
-@@ -1929,7 +1950,7 @@ ReturnMode CPU::run()
+@@ -1457,6 +1512,11 @@ void CPU::jit_instruction(jit_state_t *_jit, uint32_t pc, uint32_t instr,
+ 
+ 		case 004: // MTC0
+ 		{
++#ifdef PSGOPHER_INTEGRATION
++			// (CMD_END: the command list is timed by the count so far)
++			if ((rd & 15) == CP0_REGISTER_CMD_END)
++				PSG_FLUSH();
++#endif
+ 			regs.flush_register_window(_jit);
+ 
+ 			jit_begin_call(_jit);
+@@ -1805,6 +1865,10 @@ Func CPU::jit_region(uint64_t hash, unsigned pc_word, unsigned instruction_count
+ 	jit_node_t *branch_targets[CODE_BLOCK_WORDS * 2];
+ 	jit_node_t *latent_delay_slot = nullptr;
+ 	local_branches.clear();
++#ifdef PSGOPHER_INTEGRATION
++	psg_pending = 0;
++	unsigned latent_pending = 0; // (the count on the way to the latent delay slot's code)
++#endif
+ 
+ 	assert(instruction_count <= (CODE_BLOCK_WORDS * 2));
+ 
+@@ -1820,6 +1884,7 @@ Func CPU::jit_region(uint64_t hash, unsigned pc_word, unsigned instruction_count
+ 	{
+ 		if (block_entry[i])
+ 		{
++			PSG_FLUSH();
+ 			// Before we enter into a new block, we have to flush register window since someone can branch here.
+ 			regs.flush_register_window(_jit);
+ 			regs.reset();
+@@ -1861,6 +1926,9 @@ Func CPU::jit_region(uint64_t hash, unsigned pc_word, unsigned instruction_count
+ 
+ 			// After the first instruction, we might need to resolve a latent delay slot.
+ 			latent_delay_slot = jit_bnei(scratch_reg, 0);
++#ifdef PSGOPHER_INTEGRATION
++			latent_pending = psg_pending;
++#endif
+ 			first_info = inst_info;
+ 		}
+ 		else if (inst_info.branch && last_info.branch)
+@@ -1887,6 +1955,9 @@ Func CPU::jit_region(uint64_t hash, unsigned pc_word, unsigned instruction_count
+ 	if (latent_delay_slot)
+ 	{
+ 		jit_patch(latent_delay_slot);
++#ifdef PSGOPHER_INTEGRATION
++		jit_psg_add(_jit, latent_pending);
++#endif
+ 		jit_handle_latent_delay_slot(_jit, first_info);
+ 	}
+ 
+@@ -1929,7 +2000,7 @@ ReturnMode CPU::run()
  			*state.cp0.cr[CP0_REGISTER_SP_STATUS] |= SP_STATUS_BROKE | SP_STATUS_HALT;
  			if (*state.cp0.cr[CP0_REGISTER_SP_STATUS] & SP_STATUS_INTR_BREAK)
  				*state.cp0.irq |= 1;
@@ -610,6 +732,24 @@ index 2052404..0c07e96 100644
  			print_registers();
  #endif
  			return MODE_BREAK;
+diff --git a/rsp_jit.hpp b/rsp_jit.hpp
+index 61292c9..1952b65 100644
+--- a/rsp_jit.hpp
++++ b/rsp_jit.hpp
+@@ -167,6 +167,13 @@ private:
+ 	                                      uint32_t base_pc, uint32_t end_pc);
+ 	void jit_handle_latent_delay_slot(jit_state_t *_jit, const InstructionInfo &last_info);
+ 	void jit_mark_block_entries(uint32_t pc, uint32_t end, bool *block_entries);
++#ifdef PSGOPHER_INTEGRATION
++	// PSGopher: the task's instruction count, added once per straight-line run (one cycle per
++	// instruction): psg_pending counts, at compile time, the instructions emitted since the last add
++	unsigned psg_pending = 0;
++	void jit_psg_add(jit_state_t *_jit, unsigned count);
++	void jit_psg_flush(jit_state_t *_jit);
++#endif
+ 	void jit_emit_load_operation(jit_state_t *_jit, uint32_t pc, uint32_t instr,
+ 	                             void (*jit_emitter)(jit_state_t *_jit, unsigned, unsigned, unsigned), const char *asmop,
+ 	                             jit_pointer_t rsp_unaligned_op,
 diff --git a/state.hpp b/state.hpp
 index 3822c73..3377700 100644
 --- a/state.hpp

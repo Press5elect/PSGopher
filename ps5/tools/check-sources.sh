@@ -46,6 +46,9 @@ else
 fi
 stb=$(sed -n 's/.*nothings\/stb at \([0-9a-f]*\).*/\1/p' "$root/ps5/third_party/stb/README.txt")
 check stb_truetype "$stb" "$(head_of https://github.com/nothings/stb.git refs/heads/master)"
+# MiSTer's N64 ROM database (ps5/gamedata/mister-n64.tsv: ps5/tools/make-mister-db.py at its PIN)
+mister=$(sed -n 's/^PIN = "\([0-9a-f]*\)".*/\1/p' "$root/ps5/tools/make-mister-db.py")
+check "MiSTer N64 ROM database" "$mister" "$(head_of https://github.com/MiSTer-devel/N64_ROM_Database.git)"
 # the game list's libraries (ps5/tools/build-deps.sh), each at its master
 deps="$root/ps5/tools/build-deps.sh"
 check libsmb2 "$(sed -n 's/^libsmb2_revision=\([0-9a-f]*\).*/\1/p' "$deps")" "$(head_of https://github.com/sahlberg/libsmb2.git refs/heads/master)"

@@ -69,6 +69,18 @@ else
     echo "test_update: skipped (needs cargo and vendor/gopher64: ps5/tools/fetch-gopher64.sh)"
 fi
 
+# MiSTer's N64 ROM database (vendor/gopher64/src/psgopher_romdb.rs, the core's own file, tested on its own:
+# MD5, the rules' order, the shipped ps5/gamedata/mister-n64.tsv) and that file against its pin
+if command -v rustc >/dev/null && [[ -f $root/vendor/gopher64/src/psgopher_romdb.rs ]]; then
+    rustc --edition 2024 --test -O "$root/vendor/gopher64/src/psgopher_romdb.rs" -o "$out/test_romdb"
+    PSGOPHER_TEST_ROMDB="$root/ps5/gamedata/mister-n64.tsv" "$out/test_romdb" -q
+else
+    echo "test_romdb: skipped (needs rustc and vendor/gopher64: ps5/tools/fetch-gopher64.sh)"
+fi
+if [[ -d $root/.deps/src/mister-n64-db/.git ]]; then
+    python3 "$root/ps5/tools/make-mister-db.py" --check
+fi
+
 # the write broker (ps5/broker: the payload's request handler) and its client, over sockets, with the
 # sanitizers (the copy of a share's ROM through it is in test_library above)
 bash "$root/ps5/tests/broker/run-broker-tests.sh" "$out/broker"
