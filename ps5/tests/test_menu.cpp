@@ -350,6 +350,7 @@ extern "C" int ps5vfs_readdir(ps5vfs_dir *, struct ps5vfs_dirent *) { return 0; 
 extern "C" void ps5vfs_closedir(ps5vfs_dir *) {}
 extern "C" FILE *ps5vfs_fopen(const char *, const char *) { return nullptr; }
 extern "C" size_t ps5vfs_fread(void *, size_t, size_t, FILE *) { return 0; }
+extern "C" int ps5vfs_fseeko(FILE *fp, off_t offset, int whence) { return fseeko(fp, offset, whence); }
 extern "C" int ps5vfs_ferror(FILE *) { return 1; }
 extern "C" int ps5vfs_fclose(FILE *) { return 0; }
 

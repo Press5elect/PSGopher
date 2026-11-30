@@ -139,6 +139,7 @@ extern "C" FILE *ps5vfs_fopen(const char *path, const char *mode)
 	return f;
 }
 extern "C" size_t ps5vfs_fread(void *buffer, size_t size, size_t count, FILE *fp) { return std::fread(buffer, size, count, fp); }
+extern "C" int ps5vfs_fseeko(FILE *fp, off_t offset, int whence) { return fseeko(fp, offset, whence); }
 extern "C" int ps5vfs_ferror(FILE *fp) { return std::ferror(fp); }
 extern "C" int ps5vfs_fclose(FILE *fp)
 {

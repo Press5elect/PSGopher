@@ -144,6 +144,8 @@ bool zipHoldsRom(const std::string &path)
 	return rawRom(lower(std::string((const char *)head + 30, length)));
 }
 
+bool headerInOrder(uint8_t *head);
+
 /* The ROM's first 4 KiB in Gopher64's byte order (.z64: big-endian; .v64 swaps each 16-bit pair,
  * .n64 each 32-bit word), from the file or the share; false when it is not an N64 ROM. */
 bool readHeader(const std::string &path, uint8_t *head)
@@ -164,6 +166,13 @@ bool readHeader(const std::string &path, uint8_t *head)
 	}
 	if (got < 0x1000)
 		return false;
+	return headerInOrder(head);
+}
+
+/* A ROM's first 4 KiB put in Gopher64's byte order (.z64: big-endian; .v64 swaps each 16-bit pair,
+ * .n64 each 32-bit word); false when it is not an N64 ROM */
+bool headerInOrder(uint8_t *head)
+{
 	const uint32_t magic = (uint32_t)head[0] << 24 | head[1] << 16 | head[2] << 8 | head[3];
 	if (magic == 0x37804012u) { /* .v64 */
 		for (size_t i = 0; i + 1 < 0x1000; i += 2)
@@ -202,7 +211,39 @@ void factsFromHeader(Game &g, const uint8_t *head)
 	g.facts = true;
 }
 
-/* The game's facts from its ROM's header (left as they are for a .zip or .7z, or an unreadable one) */
+/* The first 4 KiB of the ROM inside a .zip or .7z, read in pieces through the core
+ * (psgopher.rs's psgopher_archive_head: the archive's directory and the start of the ROM's entry, not
+ * the whole archive), in Gopher64's byte order; false when it cannot be (no core, no ROM in it) */
+extern "C" bool psgopher_archive_head(intptr_t (*read_at)(void *, uint64_t, uint8_t *, size_t), void *ctx, uint64_t size,
+                                      uint8_t *out) __attribute__((weak));
+
+bool archiveName(const std::string &lowered);
+
+bool readArchiveHeader(const std::string &path, uint64_t size, uint8_t *head)
+{
+	if (!psgopher_archive_head || size < 32)
+		return false;
+	struct Source {
+		FILE *f;
+		bool virt;
+	} src{ nullptr, ps5vfs_is_virtual(path.c_str()) != 0 };
+	src.f = src.virt ? ps5vfs_fopen(path.c_str(), "rb") : fopen(path.c_str(), "rb");
+	if (!src.f)
+		return false;
+	auto read_at = [](void *ctx, uint64_t offset, uint8_t *buf, size_t len) -> intptr_t {
+		Source &s = *static_cast<Source *>(ctx);
+		if ((s.virt ? ps5vfs_fseeko(s.f, (off_t)offset, SEEK_SET) : fseeko(s.f, (off_t)offset, SEEK_SET)) != 0)
+			return -1;
+		const size_t got = s.virt ? ps5vfs_fread(buf, 1, len, s.f) : fread(buf, 1, len, s.f);
+		return (intptr_t)got; /* (0: the end, or a failed read: the reader then stops) */
+	};
+	const bool ok = psgopher_archive_head(read_at, &src, size, head);
+	src.virt ? ps5vfs_fclose(src.f) : fclose(src.f);
+	return ok && headerInOrder(head);
+}
+
+/* The game's facts from its ROM's header: the file's, or the one inside a .zip or .7z (left as they
+ * are for an unreadable one) */
 void readFacts(Game &g)
 {
 	const std::string l = lower(g.path);
@@ -219,9 +260,24 @@ void readFacts(Game &g)
 		}
 		return;
 	}
+	uint8_t head[0x1000];
+	if (archiveName(l)) {
+		/* (the game's key for its cheats, its ID, save memory and lockout chip: as a plain ROM's) */
+		if (readArchiveHeader(g.path, g.size, head)) {
+			/* its own settings were kept by the file's name while the header could not be read: moved to
+			 * the header's key once (game_settings.cpp's files) */
+			const std::string before = gameKey(g);
+			factsFromHeader(g, head);
+			const std::string folder = g_root + "/psgopher/config/games/", after = gameKey(g);
+			struct stat st;
+			if (before != after && stat((folder + before + ".ini").c_str(), &st) == 0 &&
+			    stat((folder + after + ".ini").c_str(), &st) != 0)
+				rename((folder + before + ".ini").c_str(), (folder + after + ".ini").c_str());
+		}
+		return;
+	}
 	if (!rawRom(l))
 		return;
-	uint8_t head[0x1000];
 	if (!readHeader(g.path, head))
 		return;
 	factsFromHeader(g, head);

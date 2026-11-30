@@ -13804,10 +13804,10 @@ index 4e51a1b..5c3dfec 100644
                  disable_expansion_pak,
 diff --git a/src/psgopher.rs b/src/psgopher.rs
 new file mode 100644
-index 0000000..52c0955
+index 0000000..5d63a92
 --- /dev/null
 +++ b/src/psgopher.rs
-@@ -0,0 +1,1595 @@
+@@ -0,0 +1,1704 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Additional term (GPL-3.0 section 7(b)): keep the attribution "PSGopher by Press5elect"; see PSGopher's NOTICE.
 +//! PSGopher (PS5): the entry point the title's `main` calls, and the PS5's folders.
@@ -15321,6 +15321,115 @@ index 0000000..52c0955
 +        result
 +    } else {
 +        -1
++    }
++}
++
++/// The game list's facts for a ROM inside a .zip or .7z (library.cpp's readFacts): the ROM's first
++/// 4 KB, as stored (its byte order as in the file), read through read_at (the title's reads of the
++/// archive at an offset, from the console's storage or a share) without the whole archive: a .zip's
++/// central directory and the start of the ROM's entry, a .7z's headers and the start of its packed
++/// stream (the ROM the first file of the archive, as one game's .7z has it). The ROM: the first
++/// entry named as one (as psgopher_archive_rom chooses). false: not readable so, or no ROM.
++pub type ReadAt = unsafe extern "C" fn(ctx: *mut std::ffi::c_void, offset: u64, buf: *mut u8, len: usize) -> isize;
++
++struct RangeReader {
++    read_at: ReadAt,
++    ctx: *mut std::ffi::c_void,
++    size: u64,
++    pos: u64,
++}
++
++impl std::io::Read for RangeReader {
++    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
++        if self.pos >= self.size || buf.is_empty() {
++            return Ok(0);
++        }
++        let len = buf.len().min((self.size - self.pos) as usize);
++        let got = unsafe { (self.read_at)(self.ctx, self.pos, buf.as_mut_ptr(), len) };
++        if got < 0 {
++            return Err(std::io::Error::other("the archive could not be read"));
++        }
++        self.pos += got as u64;
++        Ok(got as usize)
++    }
++}
++
++impl std::io::Seek for RangeReader {
++    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
++        let pos = match to {
++            std::io::SeekFrom::Start(p) => p as i128,
++            std::io::SeekFrom::End(d) => self.size as i128 + d as i128,
++            std::io::SeekFrom::Current(d) => self.pos as i128 + d as i128,
++        };
++        if pos < 0 {
++            return Err(std::io::Error::other("a seek before the archive's start"));
++        }
++        self.pos = pos as u64;
++        Ok(self.pos)
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn psgopher_archive_head(
++    read_at: Option<ReadAt>,
++    ctx: *mut std::ffi::c_void,
++    size: u64,
++    out: *mut u8,
++) -> bool {
++    let Some(read_at) = read_at else { return false };
++    if out.is_null() || size < 32 {
++        return false;
++    }
++    let out = unsafe { std::slice::from_raw_parts_mut(out, 0x1000) };
++    // (buffered: a share's reads are round trips)
++    let reader = std::io::BufReader::with_capacity(64 << 10, RangeReader { read_at, ctx, size, pos: 0 });
++    std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || archive_head(reader, out))).unwrap_or(false)
++}
++
++fn archive_head<R: std::io::Read + std::io::Seek>(mut reader: R, out: &mut [u8]) -> bool {
++    use std::io::Read;
++    const ROM: [&str; 4] = ["n64", "v64", "z64", "bin"];
++    let is_rom = |name: &str| {
++        std::path::Path::new(name)
++            .extension()
++            .and_then(|e| e.to_str())
++            .map(|e| ROM.contains(&e.to_ascii_lowercase().as_str()))
++            .unwrap_or(false)
++    };
++    let mut magic = [0u8; 6];
++    if reader.read_exact(&mut magic).is_err() || reader.seek(std::io::SeekFrom::Start(0)).is_err() {
++        return false;
++    }
++    if magic.starts_with(b"PK\x03\x04") {
++        let Ok(mut zip) = zip::ZipArchive::new(reader) else { return false };
++        for i in 0..zip.len() {
++            let Ok(mut entry) = zip.by_index(i) else { return false };
++            if !is_rom(&entry.name().map(|n| n.to_string()).unwrap_or_default()) {
++                continue;
++            }
++            return entry.size() >= 0x1000 && entry.read_exact(&mut out[..0x1000]).is_ok();
++        }
++        false
++    } else if magic == *b"7z\xBC\xAF\x27\x1C" {
++        let Ok(mut archive) = sevenz_rust2::ArchiveReader::new(reader, sevenz_rust2::Password::empty()) else {
++            return false;
++        };
++        // (one thread: a decoder of several reads the whole stream ahead; Stop: nothing after the
++        // ROM's first 4 KB is unpacked or checked)
++        archive.set_thread_count(1);
++        let mut ok = false;
++        let _ = archive.for_each_entries_with_decision(|entry: &sevenz_rust2::ArchiveEntry, read: &mut dyn std::io::Read| {
++            if !is_rom(entry.name()) {
++                // (a file before the ROM: unpacked through, as the archive's stream goes)
++                std::io::copy(read, &mut std::io::sink())?;
++                return Ok(sevenz_rust2::EntryDecision::Continue);
++            }
++            ok = entry.size() >= 0x1000 && read.read_exact(&mut out[..0x1000]).is_ok();
++            Ok(sevenz_rust2::EntryDecision::Stop)
++        });
++        ok
++    } else {
++        false
 +    }
 +}
 +

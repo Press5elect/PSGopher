@@ -64,7 +64,8 @@ not included: choose your 4 MB dump of it in BENCH > Emulation > 64DD IPL (✕),
   profiles or the Game Boy files). Each row starts at **Use Global Setting** (and shows what that is
   now); choosing a value sets it for this game only, kept in
   `/data/psgopher/config/games/<key>.ini`, the key being the cartridge header's game code with its
-  destination and revision (`NXXE-00`; a `.zip` or `.7z` has no header and is kept by its file's name).
+  destination and revision (`NXXE-00`, also for a ROM in a `.zip` or `.7z`: its header is read from the
+  archive; one whose ROM cannot be read is kept by its file's name).
   When the game starts they are applied over the global settings, and after it the global settings are
   back. ◆ marks the rows the game has set, and BENCH marks them for the chosen game. The picture rows:
   - **Final Filter**: Sharp Bilinear (crisp pixels, blended over one output pixel at their edges; the
