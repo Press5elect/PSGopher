@@ -9,7 +9,6 @@ Every change, the newest version first. Games are named by cartridge ID only.
   the archive, only the part it needs (a `.zip`'s directory and the entry's start, a `.7z`'s headers and
   the start of its stream: about 200 KB of an 11 MB `.7z` over a share). Such a game's own settings,
   kept by its file's name until now, move to its header's key the first time it is read.
-
 - Added: **Save Types** (BENCH > Emulation, and per game; Gopher64 by default) and **Auto Pak** (BENCH >
   Controllers; Gopher64 by default): MiSTer Database takes a game's save memory, and a Rumble Pak for a
   game with no Controller Pak, from MiSTer's N64 ROM database (by the ROM's MD5, or its ID and revision);
