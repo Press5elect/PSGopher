@@ -48,6 +48,11 @@ same commit as the change that adds or settles an item ([`workflow.md`](workflow
 | 119.88 Hz, variable refresh, HDR10 (off by default) | before the front end | BENCH settings, the boot log's `display:` line |
 | The console probe (`probe.txt`) and the benchmark mode (`benchmark.txt`) | the first builds | `probe:` and `bench:` lines ([`performance.md`](performance.md)) |
 | parallel-rdp's conformance suites on RADV | — | needs the tool built as a test title ([`compatibility.md`](compatibility.md)) |
+| Save Types and Auto Pak: MiSTer Database (`save_types`, `auto_pak`, off; `psgopher_romdb.rs`, `gamedata/mister-n64.tsv`): the lookup is tested on the PC (MD5, the rules' order, the shipped file); no game saved with it on a console. The game page looks up by ID and revision only; a ROM with an MD5 rule of its own gets that one when it starts | 2026-11-30 | a game the database lists as EEPROM 16 Kbit (`NK4E`) saving and loading; the game page's SAVE MEMORY |
+| RDP Timing: Detailed (`rdp_timing = detailed`, off; `psg_det_*` in `interface.cpp`): fitted to four 320x240 RGBA16 rectangle measurements; depth, fill, copy, texture loads, syncs and the command delivery are not measured; no VI contention or RDRAM row costs. PC: `NQ2E` 393 of 395 frames in 600 VIs, the RDP 83% of a VI where Accurate gives 49% | 2026-11-30 | the frame rate of a heavy scene against Accurate; the boot log's `rdp: timing detailed` |
+| Ignore TLB Exceptions (`ignore_tlb`, off): no romhack that needs it is known here | 2026-11-30 | a romhack that stopped with a TLB exception running past it |
+| The GameShark button and Swap pak for players 2-4 (quick menu): host-tested (the menu's calls, the cheats' unit tests) | 2026-11-30 | a cheat with 88/89 codes; another player's pak message |
+| The CPU Recompiler's inline links and both recompilers' native MULT/DIV and FPU code; the RSP Recompiler's per-run count; the Fast Recompiler's write gate: exact in the lockstep harness, not measured on a console | 2026-11-30 | `a VI: CPU` milliseconds with CPU Recompiler against Original in the same scene |
 
 ## Unfinished
 

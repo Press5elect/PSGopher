@@ -55,7 +55,14 @@ def make():
 
 
 if __name__ == "__main__":
-    fetch()
+    if "--check" in sys.argv:
+        # (the checkout at the pin, without the network: the host tests run it)
+        have = subprocess.run(["git", "-C", SRC, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        if not have.startswith(PIN):
+            print("make-mister-db: --check skipped (no checkout of the database at the pin: run the script once)")
+            sys.exit(0)
+    else:
+        fetch()
     text = make()
     if "--check" in sys.argv:
         if open(OUT, encoding="utf-8").read() != text:

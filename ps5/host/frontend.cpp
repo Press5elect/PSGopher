@@ -22,7 +22,8 @@
 
 /* the 64DD IPL Gopher64 would take from data/64dd (psgopher.rs; it makes the folder) */
 /* MiSTer's database's facts for a game page (psgopher_romdb.rs; absent from the PC's interface tests) */
-extern "C" bool psgopher_romdb_facts(const uint8_t *id, uint8_t revision, uint32_t *save, bool *rumble) __attribute__((weak));
+extern "C" bool psgopher_romdb_facts(const uint8_t *id, uint8_t revision, bool saves_on, bool paks_on, uint32_t *save,
+                                     bool *rumble) __attribute__((weak));
 extern "C" int psgopher_dd_ipl(int region, char *buffer, size_t size) __attribute__((weak));
 extern "C" {
 #include "platform.h"
@@ -877,12 +878,18 @@ void Frontend::panel(ImDrawList *dl, const FrontendFonts &f, const Game &g, bool
 	else
 		snprintf(rom_size, sizeof(rom_size), "-");
 	const PakView pak = pakView(g);
-	/* the save memory and Auto's pak as MiSTer's database gives them, when BENCH asks for it (the list's
-	 * cached facts are Gopher64's) */
+	/* the save memory and Auto's pak as MiSTer's database gives them, when the game's own Save Types and
+	 * Auto Pak (the global ones, its rows over them) ask for it (the list's cached facts are Gopher64's) */
 	uint32_t save = g.save;
 	bool rumble = g.rumble;
-	if (g.facts && g.id.size() == 4 && psgopher_romdb_facts)
-		psgopher_romdb_facts(reinterpret_cast<const uint8_t *>(g.id.data()), (uint8_t)g.revision, &save, &rumble);
+	if (g.facts && g.id.size() == 4 && psgopher_romdb_facts && host_.title) {
+		const GameSettings &own = markersOf(g);
+		const int64_t *saves = own.find("save_types"), *paks = own.find("auto_pak");
+		const bool saves_on = saves ? *saves != 0 : host_.title->saveTypes != 0, paks_on = paks ? *paks != 0 : host_.title->autoPak != 0;
+		if (saves_on || paks_on)
+			psgopher_romdb_facts(reinterpret_cast<const uint8_t *>(g.id.data()), (uint8_t)g.revision, saves_on, paks_on, &save,
+			                     &rumble);
+	}
 	const std::string facts[8][2] = {
 		{ "GAME ID", g.facts && !g.id.empty() ? g.id : "-" },
 		{ "ROM", rom_size },

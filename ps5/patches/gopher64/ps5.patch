@@ -3331,10 +3331,10 @@ index 0000000..3039335
 +    0x00000056, 0x0003003e, 0x0000004e, 0x00000057, 0x000100fd, 0x00010038,
 +};
 diff --git a/src/cheats.rs b/src/cheats.rs
-index 3ccda0a..86ffeec 100644
+index 3ccda0a..9979676 100644
 --- a/src/cheats.rs
 +++ b/src/cheats.rs
-@@ -1,6 +1,71 @@
+@@ -1,6 +1,76 @@
  use crate::device;
  use crate::ui;
  
@@ -3348,6 +3348,11 @@ index 3ccda0a..86ffeec 100644
 +/// Safe to call from any thread.
 +pub fn press_gs_button() {
 +    GS_BUTTON.store(true, std::sync::atomic::Ordering::Relaxed);
++}
++
++/// (PSGopher) A press that no cheat pass will take: dropped (a game starts; cheats are off)
++pub fn drop_gs_button() {
++    GS_BUTTON.store(false, std::sync::atomic::Ordering::Relaxed);
 +}
 +
 +/// A line to the log: the title's logger on the PS5 (never descriptor 2), stderr elsewhere.
@@ -3406,7 +3411,7 @@ index 3ccda0a..86ffeec 100644
  #[derive(serde::Serialize, serde::Deserialize, Copy, Clone)]
  pub struct DecodedCheat {
      code_type: u8,
-@@ -49,39 +114,32 @@ pub fn init(
+@@ -49,39 +119,32 @@ pub fn init(
                  {
                      option_value = Some(found_option_value.to_string());
                  } else {
@@ -3462,7 +3467,7 @@ index 3ccda0a..86ffeec 100644
          }
      }
  
-@@ -108,7 +166,7 @@ fn write_half(device: &mut device::Device, cheat_line: &DecodedCheat) {
+@@ -108,7 +171,7 @@ fn write_half(device: &mut device::Device, cheat_line: &DecodedCheat) {
      *device
          .rdram
          .mem
@@ -3471,7 +3476,7 @@ index 3ccda0a..86ffeec 100644
          .unwrap_or(&mut 0) = cheat_line.data as u8;
  }
  
-@@ -130,7 +188,7 @@ fn equal_half(device: &mut device::Device, cheat_line: &DecodedCheat) -> bool {
+@@ -130,7 +193,7 @@ fn equal_half(device: &mut device::Device, cheat_line: &DecodedCheat) -> bool {
      let current_value2 = *device
          .rdram
          .mem
@@ -3480,7 +3485,7 @@ index 3ccda0a..86ffeec 100644
          .unwrap_or(&0);
      current_value1 == (cheat_line.data >> 8) as u8 && current_value2 == cheat_line.data as u8
  }
-@@ -139,12 +197,13 @@ pub fn execute_cheats(device: &mut device::Device) {
+@@ -139,12 +202,13 @@ pub fn execute_cheats(device: &mut device::Device) {
      // Temporarily move the list out so it can be borrowed while the device is mutated,
      // instead of cloning it every VI.
      let cheats = std::mem::take(&mut device.cheats.cheats);
@@ -3496,7 +3501,7 @@ index 3ccda0a..86ffeec 100644
      for cheat in cheats.iter() {
          let mut valid = true;
          let mut cheat_iter = cheat.iter().peekable();
-@@ -153,19 +212,24 @@ fn run_cheats(device: &mut device::Device, cheats: &[Vec<DecodedCheat>]) {
+@@ -153,19 +217,24 @@ fn run_cheats(device: &mut device::Device, cheats: &[Vec<DecodedCheat>]) {
                  0x50 => {
                      if valid {
                          let mut expanded_cheat: Vec<DecodedCheat> = vec![];
@@ -3526,31 +3531,27 @@ index 3ccda0a..86ffeec 100644
                      }
                      valid = false; // skip the next line
                  }
-@@ -205,9 +269,142 @@ fn run_cheats(device: &mut device::Device, cheats: &[Vec<DecodedCheat>]) {
+@@ -205,9 +274,143 @@ fn run_cheats(device: &mut device::Device, cheats: &[Vec<DecodedCheat>]) {
                  0xD3 => {
                      valid = !equal_half(device, cheat_line);
                  }
 -                0x88 | 0x89 | 0xD8 | 0xD9 | 0xDA | 0xDB => { /* GS button not emulated */ }
 -                _ => panic!("Unknown cheat code type: {:X}", cheat_line.code_type),
 +                // (PSGopher) the GameShark button's writes: only on the pass after a press
-+                // (press_gs_button). Not pressed, the line does nothing and leaves `valid` as it
-+                // was, as before; pressed, it is written under the line before's condition and
-+                // then ends it, as 80/81 do.
++                // (press_gs_button), under the line before's condition. Pressed or not, the line
++                // takes that condition (or a 50's skip) as 80/81 do, so it never passes to the
++                // line after (Gopher64 left it there while the button was not emulated).
 +                0x88 => {
-+                    if gs_button {
-+                        if valid {
-+                            write_byte(device, cheat_line);
-+                        }
-+                        valid = true;
++                    if gs_button && valid {
++                        write_byte(device, cheat_line);
 +                    }
++                    valid = true;
 +                }
 +                0x89 => {
-+                    if gs_button {
-+                        if valid {
-+                            write_half(device, cheat_line);
-+                        }
-+                        valid = true;
++                    if gs_button && valid {
++                        write_half(device, cheat_line);
 +                    }
++                    valid = true;
 +                }
 +                0xD8 | 0xD9 | 0xDA | 0xDB => { /* not emulated (see known_code_type) */ }
 +                // decode_cheat rejects any other type; never panic on one
@@ -3610,10 +3611,15 @@ index 3ccda0a..86ffeec 100644
 +        let lines = cheat(&["D0000010 0001", "88000200 0022", "80000201 0033"]).unwrap();
 +        run_cheats(&mut device, &[lines.clone()], true);
 +        assert_eq!((byte(&device, 0x200), byte(&device, 0x201)), (0, 0x33));
-+        // not pressed: exactly as before (the 88 leaves the condition for the next line)
++        // not pressed: the 88 takes the condition all the same, so the line after it is written
 +        let mut device2 = self::device();
 +        run_cheats(&mut device2, &[lines], false);
-+        assert_eq!((byte(&device2, 0x200), byte(&device2, 0x201)), (0, 0));
++        assert_eq!((byte(&device2, 0x200), byte(&device2, 0x201)), (0, 0x33));
++        // a 50 before an unpressed 88: the 88 takes the skip, the 80 after it runs
++        let mut device3 = self::device();
++        let lines = cheat(&["50000201 0000", "88000300 0022", "80000301 0044"]).unwrap();
++        run_cheats(&mut device3, &[lines], false);
++        assert_eq!((byte(&device3, 0x300), byte(&device3, 0x301)), (0, 0x44));
 +
 +        // 50 repeating an 88 (as the database's 50000801/880CxxYY pairs do)
 +        let mut device = self::device();
@@ -4035,7 +4041,7 @@ index f2ae41e..2888ec4 100644
      device::memory::masked_write_32(
          &mut device.memory.dcache[line_index].words[((phys_address >> 2) & 3) as usize],
 diff --git a/src/device/cart/rom.rs b/src/device/cart/rom.rs
-index 3994201..4a52c14 100644
+index 3994201..bae43bc 100644
 --- a/src/device/cart/rom.rs
 +++ b/src/device/cart/rom.rs
 @@ -37,7 +37,7 @@ pub fn read_mem(
@@ -4047,7 +4053,7 @@ index 3994201..4a52c14 100644
  
      // well known cart ROM oddity, if a read is performed while PI_STATUS_IO_BUSY is set, the latched value is returned rather than the data at the specified address
      if device.pi.regs[device::pi::PI_STATUS_REG] & device::pi::PI_STATUS_IO_BUSY != 0 {
-@@ -127,16 +127,30 @@ pub fn dma_write(
+@@ -127,20 +127,41 @@ pub fn dma_write(
      device::pi::calculate_cycles(device, 1, length)
  }
  
@@ -4080,7 +4086,18 @@ index 3994201..4a52c14 100644
      if device.ui.game_id.contains('\0') {
          device.ui.game_id = String::from("UNK");
      }
-@@ -154,25 +168,31 @@ pub fn is_system_pal(rom_contents: &[u8]) -> bool {
+ 
++    // PSGopher: a game starts: the quick menu's requests for the last one dropped; MiSTer's database
++    // answered for this ROM as it was loaded, before Gopher64's patches change it in place
++    #[cfg(psgopher)]
++    {
++        crate::psgopher::game_starts();
++        crate::psgopher_romdb::game_start(&device.cart.rom);
++    }
+     device::cart::patches::apply(device);
+ }
+ 
+@@ -154,25 +175,31 @@ pub fn is_system_pal(rom_contents: &[u8]) -> bool {
      false
  }
  
@@ -4130,7 +4147,7 @@ index 3994201..4a52c14 100644
              device.cart.cic_seed = CIC_SEED_5167;
              device.cart.sc64.cfg[device::cart::sc64::SC64_ROM_WRITE_ENABLE as usize] = 1;
          }
-@@ -191,3 +211,32 @@ pub fn calculate_hash(data: &[u8]) -> String {
+@@ -191,3 +218,32 @@ pub fn calculate_hash(data: &[u8]) -> String {
          .map(|b| format!("{:02X}", b))
          .collect()
  }
@@ -13563,7 +13580,7 @@ index bd57b7f..7a43ba7 100644
 +    device::memory::translate_address(device, device.cpu.pc, device::memory::AccessType::Read)
 +}
 diff --git a/src/device/vi.rs b/src/device/vi.rs
-index 593659b..e87bfdc 100644
+index 593659b..e6abf06 100644
 --- a/src/device/vi.rs
 +++ b/src/device/vi.rs
 @@ -18,6 +18,14 @@ const VI_REGS_COUNT: usize = 14;
@@ -13608,7 +13625,18 @@ index 593659b..e87bfdc 100644
      }
  
      if !in_rollback {
-@@ -260,11 +276,18 @@ pub fn field_event(device: &mut device::Device) {
+@@ -239,6 +255,10 @@ pub fn field_event(device: &mut device::Device) {
+     if device.vi.half_lines != 0 {
+         if device.cheats.enabled {
+             cheats::execute_cheats(device);
++        } else {
++            // PSGopher: the GameShark button pressed with no cheats on goes nowhere
++            #[cfg(psgopher)]
++            cheats::drop_gs_button();
+         }
+         retroachievements::do_frame();
+     }
+@@ -260,11 +280,18 @@ pub fn field_event(device: &mut device::Device) {
  }
  
  pub fn vertical_interrupt_event(device: &mut device::Device) {
@@ -13776,10 +13804,10 @@ index 4e51a1b..5c3dfec 100644
                  disable_expansion_pak,
 diff --git a/src/psgopher.rs b/src/psgopher.rs
 new file mode 100644
-index 0000000..0a972b4
+index 0000000..52c0955
 --- /dev/null
 +++ b/src/psgopher.rs
-@@ -0,0 +1,1589 @@
+@@ -0,0 +1,1595 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Additional term (GPL-3.0 section 7(b)): keep the attribution "PSGopher by Press5elect"; see PSGopher's NOTICE.
 +//! PSGopher (PS5): the entry point the title's `main` calls, and the PS5's folders.
@@ -14253,7 +14281,7 @@ index 0000000..0a972b4
 +        PsgopherRomFacts {
 +            cic: crate::device::cart::rom::ipl3_model(rom),
 +            save,
-+            rumble: (game_id == "NCT" || crate::psgopher_romdb::rumble_only(rom, false)) as u32, // as pif::init
++            rumble: (game_id == "NCT") as u32, // as pif::init without MiSTer's database (the game page asks psgopher_romdb_facts)
 +        }
 +    });
 +    match facts {
@@ -15357,6 +15385,12 @@ index 0000000..0a972b4
 +    }
 +}
 +
++/// A game starts (cart::rom::init_owned): requests the last game's quick menu left are dropped.
++pub fn game_starts() {
++    PAK_SWAP.store(0, std::sync::atomic::Ordering::Relaxed);
++    crate::cheats::drop_gs_button();
++}
++
 +/// Whether the quick menu asked for the port's pak to be swapped (and the request taken).
 +pub fn pak_swap_taken(port: usize) -> bool {
 +    let bit = 1u8 << (port & 3);
@@ -15897,10 +15931,10 @@ index 0000000..6afd808
 +}
 diff --git a/src/psgopher_romdb.rs b/src/psgopher_romdb.rs
 new file mode 100644
-index 0000000..2b7889e
+index 0000000..7df6158
 --- /dev/null
 +++ b/src/psgopher_romdb.rs
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,322 @@
 +// PSGopher - MiSTer's N64 ROM database (ps5/gamedata/mister-n64.tsv, made by ps5/tools/make-mister-db.py
 +// from github.com/MiSTer-devel/N64_ROM_Database, GPL-3.0): a cartridge's save memory and paks by the MD5
 +// of its whole ROM or by its header's ID and revision. Read only when a setting asks for it:
@@ -15999,7 +16033,7 @@ index 0000000..2b7889e
 +    }
 +}
 +
-+static DB: std::sync::Mutex<Option<(String, std::sync::Arc<Db>)>> = std::sync::Mutex::new(None);
++static DB: std::sync::Mutex<Option<(String, Option<std::sync::Arc<Db>>)>> = std::sync::Mutex::new(None);
 +/// (the last whole ROM looked up: its address, length and answer, so a game's start hashes it once)
 +static LAST: std::sync::Mutex<Option<(usize, usize, Option<u32>)>> = std::sync::Mutex::new(None);
 +
@@ -16009,15 +16043,39 @@ index 0000000..2b7889e
 +    if let Some((p, db)) = held.as_ref()
 +        && *p == path
 +    {
-+        return Some(db.clone());
++        return db.clone();
 +    }
-+    let db = std::sync::Arc::new(parse(&std::fs::read_to_string(&path).ok()?));
++    // (read once a path, also when it cannot be: said once)
++    let db = match std::fs::read_to_string(&path) {
++        Ok(text) => Some(std::sync::Arc::new(parse(&text))),
++        Err(e) => {
++            say(&format!("romdb: MiSTer's database cannot be read ({path}: {e}); Gopher64's facts are used"));
++            None
++        }
++    };
 +    *held = Some((path, db.clone()));
-+    Some(db)
++    db
++}
++
++fn say(line: &str) {
++    #[cfg(target_vendor = "sie")]
++    crate::psgopher::log_line(line);
++    #[cfg(not(target_vendor = "sie"))]
++    eprintln!("{line}");
 +}
 +
 +fn on(name: &str) -> bool {
 +    std::env::var(name).is_ok_and(|v| v == "1")
++}
++
++/// A game starts (cart::rom::init_owned, before Gopher64's patches change the ROM in place): the
++/// last game's answer is dropped, and this ROM's found now from its bytes as loaded (MD5 rules are
++/// of the ROMs as dumped), when a setting uses the database.
++pub fn game_start(rom: &[u8]) {
++    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
++    if on("PSGOPHER_ROMDB_SAVES") || on("PSGOPHER_ROMDB_PAKS") {
++        let _ = tags(rom, true);
++    }
 +}
 +
 +/// The ROM's tags, when the database is in use; `whole` as for Db::lookup.
@@ -16058,9 +16116,19 @@ index 0000000..2b7889e
 +/// The game page's facts: for a header ID (four characters, 0x3B-0x3E) and revision, the save memory
 +/// (the game list's save bits: 1 EEPROM 4 Kbit, 2 EEPROM 16 Kbit, 4 SRAM, 8 SRAM 768 Kbit, 32 Flash) when
 +/// Save Types is MiSTer Database and the database names it, and whether Auto gives a Rumble Pak (Auto Pak
-+/// MiSTer Database). Returns false when neither setting changes anything for the game.
++/// MiSTer Database). Returns false when neither changes anything for the game.
++/// saves_on and paks_on: the game's own Save Types and Auto Pak (the global ones with its rows over
++/// them), as the game would start with them. By ID only: a ROM whose MD5 rule says otherwise gets
++/// that one when it starts (the game list keeps no MD5).
 +#[unsafe(no_mangle)]
-+pub unsafe extern "C" fn psgopher_romdb_facts(id: *const u8, revision: u8, save: *mut u32, rumble: *mut bool) -> bool {
++pub unsafe extern "C" fn psgopher_romdb_facts(
++    id: *const u8,
++    revision: u8,
++    saves_on: bool,
++    paks_on: bool,
++    save: *mut u32,
++    rumble: *mut bool,
++) -> bool {
 +    if id.is_null() || save.is_null() || rumble.is_null() {
 +        return false;
 +    }
@@ -16069,13 +16137,13 @@ index 0000000..2b7889e
 +    head[0x3F] = revision;
 +    let Some(t) = database().and_then(|db| db.lookup(&head, false)) else { return false };
 +    let mut changed = false;
-+    if on("PSGOPHER_ROMDB_SAVES") && t & SAVES != 0 {
++    if saves_on && t & SAVES != 0 {
 +        let bits = t & SAVES;
 +        // (the game list's bits: FLASH is 32 there)
 +        unsafe { *save = (bits & !FLASH) | if bits & FLASH != 0 { 32 } else { 0 } };
 +        changed = true;
 +    }
-+    if on("PSGOPHER_ROMDB_PAKS") && t & RPAK != 0 && t & CPAK == 0 {
++    if paks_on && t & RPAK != 0 && t & CPAK == 0 {
 +        unsafe { *rumble = true };
 +        changed = true;
 +    }

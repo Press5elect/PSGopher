@@ -4,6 +4,32 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
+- Added: **Save Types** (BENCH > Emulation, and per game; Gopher64 by default) and **Auto Pak** (BENCH >
+  Controllers; Gopher64 by default): MiSTer Database takes a game's save memory, and a Rumble Pak for a
+  game with no Controller Pak, from MiSTer's N64 ROM database (by the ROM's MD5, or its ID and revision);
+  Gopher64 knows 44 IDs and gives every other game a 4 Kbit EEPROM and SRAM, so games such as `NK4E`,
+  `NX7E` (16 Kbit EEPROM) and `NPHE` (Flash) could not save. The game page shows the facts the game gets.
+- Added: **RDP Timing: Detailed** (off): PSGopher's model of the RDP's memory traffic (colour and depth
+  reads and writes per 8-pixel span, the start of each span, the syncs), its constants fitted to Thar0's
+  measurements of the console (four 320x240 tests within 1%; Accurate counted half the time of a fill
+  that reads the picture).
+- Added: **Ignore TLB Exceptions** (BENCH > Emulation, per game; off): a load or a store the TLB does not
+  map is skipped instead of raising the exception, for romhacks made on emulators that do so.
+- Added: the quick menu's **GameShark button** (the cheats' 88 and 89 codes written once a press) and
+  **Swap pak** for any player (◄ ►). A cheat with a code type Gopher64 does not know, or a malformed
+  line, is refused with a line in the boot log instead of ending the title; a button code no longer
+  leaves its condition to the line after it.
+- Changed: the CPU Recompiler goes from one compiled line to the next without leaving the code (the
+  checks jit_next made, inline), and both recompilers run MULT, DIV and their unsigned and 64-bit forms
+  and the FPU's ADD, SUB, MUL, DIV, SQRT, ABS, MOV and NEG as native code (the handler when an input is a
+  NaN). The lockstep harness: no divergence from the interpreter in `NQ2E`'s two probes and a game from
+  boot; the Fast Recompiler identical to its interpreted mode. On the PC the Recompiler was 11% faster
+  than the interpreter in one probe and level in the other (it was 9% slower); the console's figure is
+  not known yet.
+- Changed: the Fast Recompiler's write tracking costs a locked add only for a page code was compiled
+  from; the RSP Recompiler adds a task's count once each straight run of instructions (the same task
+  lengths, about 30% less host time in its compiled code).
+
 ## v0.0.3 (2026-11-29)
 
 - Added: **Frame Generation Method** (BENCH > Video): **MihawkGen** (Mihawk's trained network, by way of

@@ -46,9 +46,9 @@ not included: choose your 4 MB dump of it in BENCH > Emulation > 64DD IPL (✕),
   final filter, the video interface's smoothing, anti-aliasing and filters, gamma dither, deinterlacing,
   native-resolution texture rectangles, crop overscan, VSync, shader compiles, the graphics driver's thread, the thread layout), Screen & Sound (CRT shader, widescreen, integer scaling,
   the audio buffer: 33 to 133 ms, 67 by default), TV Output (59.94 Hz, 119.88 Hz or variable refresh;
-  HDR10 and its brightness), Emulation (overclock and its speed, Expansion Pak: Auto, On or Off, RDP, CPU and VI timing, the RSP on a second core or recompiled, the idle thread, the 64DD IPL, rewind), Controllers
+  HDR10 and its brightness), Emulation (overclock and its speed, Expansion Pak: Auto, On or Off, RDP, CPU and VI timing, the RSP on a second core or recompiled, the idle thread, save types, ignoring TLB exceptions, the 64DD IPL, rewind), Controllers
   (each port: enabled, which DualSense, its input profile, its pak: Controller Pak, Rumble Pak or
-  none, its Transfer Pak with the Game Boy ROM and save; the quick menu's Swap pak changes player 1's), Profiles (every N64 button's DualSense control: ✕ then press it; the deadzone),
+  none, its Transfer Pak with the Game Boy ROM and save; Auto Pak; the quick menu's Swap pak changes any player's), Profiles (every N64 button's DualSense control: ✕ then press it; the deadzone),
   Hotkeys and Console (network shares, the sandbox, game folders, searching again, fast writes,
   updates, exiting). ▲ ▼ setting, ◄ ► change, ✕ choose; the line below says what
   the setting does. Gopher64's settings keep its labels. A ◆ beside a row means the chosen game has a
@@ -85,6 +85,15 @@ not included: choose your 4 MB dump of it in BENCH > Emulation > 64DD IPL (✕),
     Flow): for a game that draws 30 or 20 pictures a second, the pictures between its own are made, so
     movement is smooth at 60. While it makes them everything is shown one refresh later; after a cut
     nothing is made. A game at 60 is left as it is.
+  - **Save Types**: Gopher64 (the default: its own list of a few dozen games' save memory, both small
+    kinds for any other game) or MiSTer Database (MiSTer's N64 ROM database, `gamedata/mister-n64.tsv`,
+    by the ROM's checksum or its ID and revision, where it names the save memory: EEPROM 4 or 16 Kbit,
+    SRAM, Flash). **Auto Pak**: Gopher64 (a Controller Pak) or MiSTer Database (a Rumble Pak for a game
+    the database lists with only that). A game's page shows what the game gets.
+  - **RDP Timing**: Accurate (the default: Gopher64's model), Instant (no time) or Detailed (also the
+    RDP's memory traffic, its constants fitted to measurements of the console: heavy scenes slower).
+  - **Ignore TLB Exceptions** (off; for a game of its own): a load or store at an unmapped address is
+    skipped instead of the N64's exception, as some romhacks made on emulators expect.
   - **Downsampling**: Off, 1/2, 1/4 or 1/8: the upscaled picture scaled down by that much, never below
     the original size. SSAA downscaling, when on, always scales down all the way.
   - **VI Bilinear** (Auto: off at 4x and 8x, on at 1x and 2x; On; Off), **VI Anti-Aliasing**,
@@ -93,7 +102,8 @@ not included: choose your 4 MB dump of it in BENCH > Emulation > 64DD IPL (✕),
   - **Native-Resolution Texture Rectangles** (off) and **Crop Overscan** (None, 8 or 16 pixels).
 
 L1/R1 change the view. **In a game**, tap the touch pad for the quick menu: resume, take a probe
-(save state), load one, turn the stats overlay on or off (speed, frame times, audio), reset, or
+(save state), load one, turn the stats overlay on or off (speed, frame times, audio), swap a player's
+pak (◄ ► the player), press the GameShark's button (the cheats' button codes are written once), reset, or
 eject the cartridge (back to the board). The controls are
 Gopher64's default gamepad layout on the DualSense: Cross A, Square B, L2 Z, Options Start, the
 right stick the C buttons; the touch pad held down is Gopher64's hotkey activator (with Options: back
