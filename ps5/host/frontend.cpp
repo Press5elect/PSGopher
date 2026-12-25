@@ -1271,8 +1271,10 @@ static int regionGroupOf(const Game &g)
 void Frontend::rack(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f)
 {
 	Ink ink{ dl, u_ };
-	constexpr float RX = 70, RY = 178, PITCH = 23.6f, SW = 19, SH = 108, SHELF = 150;
-	constexpr int COLS = 52, ROWS_SHOWN = 5;
+	/* the bookcase (docs/dev/mockups/rack): wooden shelves filled edge to edge with box spines, the games
+	 * the filter shows only, in order; in A-Z order a letter card stands before each letter's first */
+	constexpr float CX0 = 62, CX1 = 1296, CY0 = 214, IX0 = 90, IX1 = 1268, SHELF = 168, BOARD = 12, ROW_W = 1172;
+	constexpr int ROWS_SHOWN = 4;
 	static const char *const sorts[4] = { "A-Z", "Recently played", "Most played", "Size" };
 	static const char *const shows[7] = { "All", "Played", "Never played", "Has probes", "Internal", "USB", "Network" };
 	static const char *const regions[5] = { "All regions", "USA", "Europe (PAL)", "Japan", "Other regions" };
@@ -1317,6 +1319,7 @@ void Frontend::rack(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f)
 				return k;
 		return from;
 	};
+	int shelf_move = 0;
 	if (n > 0) {
 		if (!visible(rack_sel_))
 			rack_sel_ = step(rack_sel_, 1) != rack_sel_ ? step(rack_sel_, 1) : step(rack_sel_, -1);
@@ -1324,21 +1327,8 @@ void Frontend::rack(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f)
 			rack_sel_ = step(rack_sel_, 1);
 		if (pad.repeat(PAD_LEFT))
 			rack_sel_ = step(rack_sel_, -1);
-		if (pad.repeat(PAD_DOWN) || pad.repeat(PAD_UP)) {
-			/* a shelf down or up: the nearest shown cartridge in that column, then outward */
-			const int d = (pad.held & PAD_DOWN) ? 1 : -1, row = rack_sel_ / COLS + d, col = rack_sel_ % COLS;
-			int best = -1;
-			for (int off = 0; off < COLS && best < 0; off++)
-				for (int s : { -1, 1 }) {
-					const int c = col + s * off, k = row * COLS + c;
-					if (c >= 0 && c < COLS && k >= 0 && k < n && visible(k)) {
-						best = k;
-						break;
-					}
-				}
-			if (best >= 0)
-				rack_sel_ = best;
-		}
+		if (pad.repeat(PAD_DOWN) || pad.repeat(PAD_UP))
+			shelf_move = (pad.held & PAD_DOWN) ? 1 : -1; /* (below, once the shelves are laid out) */
 		/* L2/R2 (held: repeating) in A-Z order: R2 to the first cartridge of the next letter (at the
 		 * last letter, its last), L2 to the first of this letter and, from there, of the one before;
 		 * only the cartridges the filter shows count; the letter is shown large for a moment */
@@ -1410,87 +1400,155 @@ void Frontend::rack(ImDrawList *dl, const PadInput &pad, const FrontendFonts &f)
 		setView(board::View::Home);
 	}
 
-	/* the shelves in view: the chosen one's row kept between the second and the fourth */
-	const int rows = (n + COLS - 1) / COLS, sel_row = rack_sel_ / COLS;
-	const float want = (float)std::clamp(sel_row - 2, 0, std::max(0, rows - ROWS_SHOWN));
+	/* the shelves: each shown game's spine (and each letter's card) packed left to right, a shelf at a time */
+	struct Slot {
+		int k;     /* the game's place in rack_ (-1: a letter card) */
+		float x, w;
+		int row;
+		char letter;
+	};
+	static std::vector<Slot> lay;
+	static std::vector<int> slot_of;
+	lay.clear();
+	slot_of.assign((size_t)n, -1);
+	auto spine_w = [&](const Game &cg) { return 24.0f + (float)(std::hash<std::string>{}(cg.name) % 3) * 2; };
+	{
+		float lx = 0;
+		int row = 0;
+		char prev = 0;
+		auto place = [&](int k, float w, char lt) {
+			if (lx + w > ROW_W && lx > 0)
+				row++, lx = 0;
+			lay.push_back({ k, lx, w, row, lt });
+			lx += w + 1;
+		};
+		for (int k = 0; k < n; k++) {
+			if (!visible(k))
+				continue;
+			const Game &cg = games_[rack_[k]];
+			if (sort_ == 0) {
+				const char lt = letterOf(cg);
+				if (lt != prev)
+					place(-1, 28, lt);
+				prev = lt;
+			}
+			slot_of[(size_t)k] = (int)lay.size();
+			place(k, spine_w(cg), 0);
+		}
+	}
+	const int rows = lay.empty() ? 0 : lay.back().row + 1;
+	const int sel_slot = n && rack_sel_ < n ? slot_of[(size_t)rack_sel_] : -1;
+	if (shelf_move && sel_slot >= 0) {
+		/* a shelf down or up: the spine nearest the chosen one's middle */
+		const Slot &at = lay[(size_t)sel_slot];
+		const float mid = at.x + at.w / 2;
+		float best = 1e9f;
+		for (const Slot &sl : lay)
+			if (sl.k >= 0 && sl.row == at.row + shelf_move && std::fabs(sl.x + sl.w / 2 - mid) < best)
+				best = std::fabs(sl.x + sl.w / 2 - mid), rack_sel_ = sl.k;
+		g = &games_[rack_[rack_sel_]];
+	}
+	const int sel_row = n && rack_sel_ < n && slot_of[(size_t)rack_sel_] >= 0 ? lay[(size_t)slot_of[(size_t)rack_sel_]].row : 0;
+	/* the shelves in view: the chosen one's on the second (the first at the top, the last at the bottom) */
+	const float want = (float)std::clamp(sel_row - 1, 0, std::max(0, rows - ROWS_SHOWN));
 	rack_scroll_ += (want - rack_scroll_) * std::min(1.0f, 1.0f / 60 * 10);
-	const float top = RY - 40, bottom = RY + ROWS_SHOWN * SHELF - 22;
-	ink.rect(44, top, 1268, bottom - RY + 70, IM_COL32(4, 12, 15, 235), 18);
-	ink.frame(44, top, 1268, bottom - RY + 70, IM_COL32(140, 230, 220, 56), 18, 2);
-	dl->PushClipRect(S(44, top), S(1312, top + bottom - RY + 70), true);
-	for (int r = 0; r < ROWS_SHOWN + 1; r++) {
-		const float y = RY + r * SHELF - std::fmod(rack_scroll_, 1.0f) * SHELF;
-		dl->AddRectFilledMultiColor(S(56, y - 18), S(1300, y + SH + 6), IM_COL32(4, 11, 14, 255), IM_COL32(4, 11, 14, 255),
-		                            IM_COL32(10, 28, 34, 255), IM_COL32(10, 28, 34, 255));
+
+	/* the heading */
+	ink.text(f.display, 26, 74, 150, IM_COL32(0xf3, 0xdc, 0xb0, 255), "THE CARTRIDGE RACK", .02f);
+	{
+		std::string sub = std::string("Browse your shelves \xC2\xB7 ") + sorts[sort_];
+		if (show_ != 0)
+			sub += std::string(" \xC2\xB7 ") + shows[show_];
+		if (region_ != 0)
+			sub += std::string(" \xC2\xB7 ") + regions[region_];
+		ink.text(f.mono, 13, 74, 186, kDim, sub, .12f);
+	}
+	/* the case: its sides and top in wood, its back dark */
+	const float CY1 = CY0 + 8 + ROWS_SHOWN * SHELF + 4;
+	const ImU32 wood_hi = IM_COL32(0x6b, 0x4c, 0x30, 255), wood = IM_COL32(0x4a, 0x34, 0x20, 255), wood_lo = IM_COL32(0x24, 0x19, 0x0f, 255);
+	ink.glow(CX0, CY0, CX1 - CX0, CY1 - CY0, IM_COL32(0, 0, 0, 160), 6, 18);
+	dl->AddRectFilled(S(CX0, CY0), S(CX1, CY1), IM_COL32(0x12, 0x0d, 0x09, 255), L(4));
+	dl->AddRectFilledMultiColor(S(CX0, CY0), S(IX0, CY1), wood_hi, wood_lo, wood_lo, wood_hi);
+	dl->AddRectFilledMultiColor(S(IX1, CY0), S(CX1, CY1), wood_lo, wood_hi, wood_hi, wood_lo);
+	dl->AddRectFilledMultiColor(S(CX0, CY0), S(CX1, CY0 + 8), wood_hi, wood_hi, wood, wood);
+	dl->PushClipRect(S(IX0, CY0 + 8), S(IX1, CY1), true);
+	const int top_row = (int)std::floor(rack_scroll_);
+	auto shelf_base = [&](int row) { return CY0 + 8 + (row - rack_scroll_ + 1) * SHELF - BOARD; }; /* where the spines stand */
+	for (int r = top_row; r <= top_row + ROWS_SHOWN; r++) {
+		const float b = shelf_base(r);
+		dl->AddRectFilledMultiColor(S(IX0, b - SHELF + BOARD), S(IX1, b), IM_COL32(0x0a, 0x08, 0x06, 255), IM_COL32(0x0a, 0x08, 0x06, 255),
+		                            IM_COL32(0x20, 0x17, 0x0f, 255), IM_COL32(0x20, 0x17, 0x0f, 255));
 	}
 	const board::Look sel_look = g ? board::lookOf(g->name, g->id) : board::Look{}; /* (colours only) */
-	if (g) {
-		const float sx = RX + (rack_sel_ % COLS) * PITCH + 10, sy = RY + (sel_row - rack_scroll_) * SHELF + 50;
-		for (int i = 10; i >= 1; i--)
-			dl->AddCircleFilled(S(sx, sy), L(300 * i / 10.0f), withAlpha(board::colourOf(sel_look, .6f), .028f), 48);
-	}
-	const int first_row = std::max(0, (int)rack_scroll_ - 1), last_row = std::min(rows, (int)rack_scroll_ + ROWS_SHOWN + 1);
-	char prev_letter = 0;
-	if (first_row * COLS > 0 && first_row * COLS < n)
-		prev_letter = letterOf(games_[rack_[first_row * COLS - 1]]);
-	for (int k = first_row * COLS; k < std::min(n, last_row * COLS); k++) {
-		const Game &cg = games_[rack_[k]];
-		/* a spine draws its hue and code, never a cover: none is asked for (FE-003) */
+	const time_t now_time = time(nullptr);
+	for (const Slot &sl : lay) {
+		if (sl.row < top_row - 1 || sl.row > top_row + ROWS_SHOWN)
+			continue;
+		const float base = shelf_base(sl.row), x = IX0 + 6 + sl.x;
+		if (sl.k < 0) {
+			/* a letter card */
+			const bool hit = g && sl.letter == letterOf(*g);
+			dl->AddRectFilledMultiColor(S(x, base - 58), S(x + sl.w, base), IM_COL32(0xd9, 0xc6, 0xa0, 255), IM_COL32(0xd9, 0xc6, 0xa0, 255),
+			                            IM_COL32(0xa8, 0x8d, 0x62, 255), IM_COL32(0xa8, 0x8d, 0x62, 255));
+			if (hit)
+				ink.frame(x, base - 58, sl.w, 58, board::colourOf(sel_look), 2, 2);
+			const char s1[2] = { sl.letter, 0 };
+			ink.text(f.mono_heavy, 16, x + (sl.w - ink.width(f.mono_heavy, 16, s1)) / 2, base - 52, IM_COL32(0x2b, 0x1e, 0x12, 255), s1);
+			continue;
+		}
+		const Game &cg = games_[rack_[sl.k]];
+		/* a spine: its box's, by region (USA black, Europe light grey, Japan white), its own colour's band at the
+		 * top and its badge, its name down it; never a cover (FE-003) */
 		const board::Look look = board::lookOf(cg.name, cg.id);
-		const bool on = k == rack_sel_;
-		const float x = RX + (k % COLS) * PITCH, y = RY + (k / COLS - rack_scroll_) * SHELF - (on ? 34 : 0);
-		const float a = visible(k) ? 1 : .13f;
-		ink.rect(x, y, SW, SH, withAlpha(IM_COL32(0x20, 0x29, 0x2f, 255), a));
-		const ImVec2 top_face[4] = { S(x, y), S(x + 4, y - 5), S(x + SW + 4, y - 5), S(x + SW, y) };
-		dl->AddConvexPolyFilled(top_face, 4, withAlpha(IM_COL32(0x32, 0x3d, 0x45, 255), a));
-		const ImVec2 side[4] = { S(x + SW, y), S(x + SW + 4, y - 5), S(x + SW + 4, y + SH - 5), S(x + SW, y + SH) };
-		dl->AddConvexPolyFilled(side, 4, withAlpha(IM_COL32(0x0e, 0x14, 0x18, 255), a));
-		ink.rect(x + 3, y + 8, SW - 6, SH - 30, withAlpha(board::hsl(look.hue, on ? .85f : .62f, on ? .52f : .36f), a));
-		/* the code, up the spine */
+		const bool on = sl.k == rack_sel_;
+		const size_t h = std::hash<std::string>{}(cg.name);
+		const float sh = 142 - (float)((h >> 4) % 3) * 5, w = sl.w, top = base - sh - (on ? 14 : 0);
+		const int region = regionGroupOf(cg);
+		const ImU32 body = region == 1 ? IM_COL32(0x15, 0x15, 0x18, 255) : region == 2 ? IM_COL32(0xdc, 0xdf, 0xe3, 255)
+		                   : region == 3 ? IM_COL32(0xf3, 0xf3, 0xf0, 255) : IM_COL32(0x2c, 0x32, 0x3a, 255);
+		const ImU32 text = region == 2 || region == 3 ? IM_COL32(0x18, 0x1a, 0x1e, 255) : IM_COL32(0xee, 0xee, 0xee, 255);
+		const ImU32 band = board::hsl(look.hue, .66f, .47f);
+		ink.rect(x, top, w, sh, body);
+		ink.rect(x, top, 2, sh, IM_COL32(255, 255, 255, 40));
+		ink.rect(x + w - 2, top, 2, sh, IM_COL32(0, 0, 0, 90));
+		ink.rect(x, top, w, 24, band);
+		ink.rect(x, top + 24, w, 3, IM_COL32(0, 0, 0, 80));
+		ink.rect(x + 3, top + sh - 20, w - 6, 15, band, 2);
+		ink.text(f.mono_bold, 9, x + (w - ink.width(f.mono_bold, 9, "64")) / 2, top + sh - 18, IM_COL32(255, 255, 255, 240), "64");
+		/* the name, down the spine (as far as it fits) */
 		if (f.mono_bold) {
+			std::string name = titleOf(cg);
+			for (char &c : name)
+				c = (char)std::toupper((unsigned char)c);
+			const float room = sh - 24 - 20 - 12;
+			while (!name.empty() && ink.width(f.mono_bold, 10, name) > room)
+				name.pop_back();
+			/* (drawn level inside the case first, where ImGui's clipping keeps every glyph, then turned a quarter
+			 * clockwise into the spine) */
+			const ImVec2 origin = S(IX0 + 4, top + 31), pivot = S(x + w / 2 + 6, top + 31);
 			const int start = dl->VtxBuffer.Size;
-			dl->AddText(f.mono_bold, L(10), ImVec2(0, 0), withAlpha(IM_COL32(255, 255, 255, 217), a), look.code.c_str());
-			const ImVec2 pivot = S(x + SW / 2 + 1, y + SH - 26);
+			dl->AddText(f.mono_bold, L(10), origin, text, name.c_str());
 			for (int vi = start; vi < dl->VtxBuffer.Size; vi++) {
 				const ImVec2 v = dl->VtxBuffer[vi].pos;
-				/* rotated -90 degrees about the pivot, as the design's rotate(-PI/2), from (4, -6) */
-				const float lx = v.x + L(4), ly = v.y - L(6);
-				dl->VtxBuffer[vi].pos = ImVec2(pivot.x + ly, pivot.y - lx);
+				dl->VtxBuffer[vi].pos = ImVec2(pivot.x - (v.y - origin.y), pivot.y + (v.x - origin.x));
 			}
 		}
-		/* its probes, a tick each; played in the last week: a light */
-		const size_t gi = (size_t)rack_[k];
-		if (played_[gi].last > 0 && time(nullptr) - played_[gi].last < 7 * 86400)
-			dl->AddCircleFilled(S(x + SW / 2, y + SH - 4), L(2.4f), withAlpha(board::hsl(look.hue, .95f, .64f), a));
-		if (played_[gi].last == 0) { /* still in its wrap: a sheen drifting past */
-			const float p = std::fmod(machine_.time * 70 + k * 37, 260.0f) - 40;
-			if (p > -10 && p < SH + 10)
-				dl->AddRectFilledMultiColor(S(x, std::max(y, y + p - 14)), S(x + SW, y + p + 14), IM_COL32(255, 255, 255, 0),
-				                            IM_COL32(255, 255, 255, 0), IM_COL32(255, 255, 255, (int)(60 * a)), IM_COL32(255, 255, 255, (int)(60 * a)));
-			ink.frame(x + .5f, y + .5f, SW - 1, SH - 1, IM_COL32(255, 255, 255, (int)(31 * a)));
-		}
+		/* played in the last week: a light on its badge */
+		const size_t gi = (size_t)rack_[sl.k];
+		if (played_[gi].last > 0 && now_time - played_[gi].last < 7 * 86400)
+			dl->AddCircleFilled(S(x + w - 5, top + sh - 13), L(2), IM_COL32(255, 255, 255, 230));
 		if (on) {
-			ink.glow(x - 2, y - 7, SW + 8, SH + 9, board::colourOf(look), 14, 2);
-			ink.frame(x - 2, y - 7, SW + 8, SH + 9, board::colourOf(look), 0, 2.5f);
-		}
-		/* the letter's marker at its first cartridge */
-		if (sort_ == 0) {
-			const char lt = letterOf(cg);
-			if (lt != prev_letter) {
-				const bool hit = g && lt == letterOf(*g);
-				ink.rect(x - 3, y - 26 + (on ? 34 : 0), 18, 17, hit ? board::colourOf(sel_look) : IM_COL32(214, 236, 232, 217), 3);
-				const char s[2] = { lt, 0 };
-				ink.text(f.mono_heavy, 12, x + 6 - ink.width(f.mono_heavy, 12, s) / 2, y - 24 + (on ? 34 : 0), kInk, s);
-			}
-			prev_letter = lt;
+			ink.glow(x - 2, top - 2, w + 4, sh + 4, board::colourOf(look), 14, 2);
+			ink.frame(x - 2, top - 2, w + 4, sh + 4, board::colourOf(look), 0, 2.5f);
 		}
 	}
-	/* the shelves' lips, in front */
-	for (int r = 0; r < ROWS_SHOWN + 1; r++) {
-		const float y = RY + r * SHELF + SH - std::fmod(rack_scroll_, 1.0f) * SHELF;
-		dl->AddRectFilledMultiColor(S(52, y), S(1304, y + 14), IM_COL32(0x2c, 0x5c, 0x62, 255), IM_COL32(0x2c, 0x5c, 0x62, 255),
-		                            IM_COL32(0x0b, 0x22, 0x28, 255), IM_COL32(0x0b, 0x22, 0x28, 255));
-		ink.rect(52, y, 1252, 1.5f, IM_COL32(160, 255, 240, 89));
+	/* the shelves' boards, in front */
+	for (int r = top_row; r <= top_row + ROWS_SHOWN; r++) {
+		const float b = shelf_base(r);
+		dl->AddRectFilledMultiColor(S(IX0, b), S(IX1, b + BOARD), IM_COL32(0x8a, 0x6a, 0x45, 255), IM_COL32(0x8a, 0x6a, 0x45, 255),
+		                            IM_COL32(0x3d, 0x2b, 0x19, 255), IM_COL32(0x3d, 0x2b, 0x19, 255));
+		dl->AddRectFilledMultiColor(S(IX0, b + BOARD), S(IX1, b + BOARD + 8), IM_COL32(0, 0, 0, 150), IM_COL32(0, 0, 0, 150),
+		                            IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0));
 	}
 	dl->PopClipRect();
 

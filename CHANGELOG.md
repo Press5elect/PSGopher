@@ -4,6 +4,11 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
+- Changed: **RACK is a bookcase**: wooden shelves filled with the games' box spines (the box's colour by
+  region, the game's colour at the top and on its badge, its name down the spine), a card before each
+  letter in A-Z order, the chosen spine pulled out; a filter leaves only its games on the shelves, and
+  up and down go to the nearest spine on the next shelf.
+
 - Fixed: a game in a `.zip` or `.7z` had no cheats (its page said the header could not be read), and no
   game ID, save memory or lockout chip on its page: the game list now reads the ROM's header from inside
   the archive, only the part it needs (a `.zip`'s directory and the entry's start, a `.7z`'s headers and

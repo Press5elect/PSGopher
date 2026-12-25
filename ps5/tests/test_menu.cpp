@@ -733,7 +733,45 @@ int main(int argc, char **argv)
 		const psgopher::MenuResult r3 = psgopher::runMenu(""); /* Cross on the question: the menu ends, no game */
 		CHECK(!r3.play && r3.rom.empty());
 	}
-	for (const char *shot : { "14-close-confirm", "15-rack-letter-O", "16-rack-letter-hash", "1-home", "3-rack", "5-bench", "8-shares", "10-keyboard", "11-keyboard-typed", "13-home-probes", "17-update-idle", "18-update-available", "19-update-downloading", "20-update-failed", "21-update-ready", "22-update-install-ask", "23-update-rollback", "24-update-rollback-ask", "25-game-page", "26-game-page-video", "27-game-page-set", "28-game-page-controllers", "29-bench-marker", "30-pak-fact", "31-pak-fact-required", "32-pak-notice", "33-pak-fact-must-be-off", "34-game-page-emulation", "35-game-page-pak-set", "36-early-warning" }) {
+	/* a large library (made-up names, as the mockups', docs/dev/mockups/rack): RACK's shelves full, and one
+	 * shelf down (the spine nearest the chosen one's middle) */
+	{
+		static const char *const first[] = { "Aero", "Blaze", "Comet", "Delta", "Echo", "Frost", "Gravity", "Hyper", "Iron", "Jungle",
+			"Kite", "Lunar", "Metal", "Neon", "Ocean", "Pixel", "Quartz", "Rocket", "Solar", "Turbo", "Ultra", "Volt", "Wild" };
+		static const char *const second[] = { "Racer", "Squad", "Legends", "Quest", "Arena", "Tennis", "Golf", "Rush", "Pilot", "Derby", "Saga" };
+		int made = 0;
+		for (const char *a : first)
+			for (const char *b : second) {
+				if ((made * 7 + strlen(a) + strlen(b)) % 3 == 0)
+					continue;
+				const char *const regions[] = { "(U)", "(E)", "(J)" };
+				const std::string n = std::string(a) + " " + b + " " + regions[made % 3];
+				std::string rom(1024 * 100, '\0');
+				const unsigned char magic[4] = { 0x80, 0x37, 0x12, 0x40 };
+				memcpy(&rom[0], magic, 4);
+				std::string header = std::string(a) + " " + b;
+				for (char &c : header)
+					c = (char)std::toupper((unsigned char)c);
+				memset(&rom[0x20], ' ', 20);
+				memcpy(&rom[0x20], header.data(), std::min<size_t>(20, header.size()));
+				const char code[5] = { 'N', a[0], b[0], made % 3 == 1 ? 'P' : made % 3 == 2 ? 'J' : 'E', 0 };
+				memcpy(&rom[0x3B], code, 4);
+				write(work + "/data/psgopher/roms/" + n + ".z64", rom);
+				made++;
+			}
+		psgopher::library().rescan(); /* (the new files found; the menu follows the list's version) */
+		for (int i = 0; i < 500 && psgopher::library().scanning(); i++)
+			usleep(10000);
+		g_step = 0, g_frame_in_step = 0, g_held = 0, g_script_done = false;
+		g_script = { { none, nullptr, 40 }, { PAD_R1, nullptr, 2 }, { none, nullptr, 20 }, { PAD_RIGHT, nullptr, 2 }, { PAD_RIGHT, nullptr, 2 },
+		             { none, "37-rack-full", 20 }, { PAD_DOWN, nullptr, 2 }, { PAD_DOWN, nullptr, 2 }, { PAD_DOWN, nullptr, 2 },
+		             { none, "38-rack-shelf-down", 30 }, { PAD_CIRCLE, nullptr, 2 }, { none, nullptr, 6 }, { PAD_CIRCLE, nullptr, 2 },
+		             { none, nullptr, 6 }, { PAD_CROSS, nullptr, 2 } };
+		const psgopher::MenuResult rf = psgopher::runMenu("");
+		CHECK(!rf.play);
+		CHECK(made > 150);
+	}
+	for (const char *shot : { "14-close-confirm", "15-rack-letter-O", "16-rack-letter-hash", "1-home", "3-rack", "5-bench", "8-shares", "10-keyboard", "11-keyboard-typed", "13-home-probes", "17-update-idle", "18-update-available", "19-update-downloading", "20-update-failed", "21-update-ready", "22-update-install-ask", "23-update-rollback", "24-update-rollback-ask", "25-game-page", "26-game-page-video", "27-game-page-set", "28-game-page-controllers", "29-bench-marker", "30-pak-fact", "31-pak-fact-required", "32-pak-notice", "33-pak-fact-must-be-off", "34-game-page-emulation", "35-game-page-pak-set", "36-early-warning", "37-rack-full", "38-rack-shelf-down" }) {
 		struct stat st;
 		CHECK(stat((g_pictures + "/" + shot + ".ppm").c_str(), &st) == 0 && st.st_size > 1000);
 	}

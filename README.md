@@ -39,7 +39,8 @@ not included: choose your 4 MB dump of it in BENCH > Emulation > 64DD IPL (✕),
   □ power on from a probe, △ the game's page (its cheats and its own settings, below). ○ asks to close PSGopher (✕ closes, ○ stays). Each cartridge shows its box art (libretro's thumbnails) and
   its region's flag, the panel three lines of its Wikipedia summary, fetched once over the network
   and kept in `/data/psgopher/cache/covers`.
-- **RACK**: every cartridge on shelves, A to Z. D-pad, L2/R2 by letter (hold to keep going; the letter is shown large), ○ back to HOME, □ sort (A-Z, recently
+- **RACK**: every cartridge as a box's spine on a wooden bookcase (the box's colour by region: USA black, Europe
+  grey, Japan white; the game's name down it), A to Z with a card before each letter; a filter leaves only its games on the shelves. D-pad, L2/R2 by letter (hold to keep going; the letter is shown large), ○ back to HOME, □ sort (A-Z, recently
   played, most played, size), OPTIONS show (all, played, never played, has probes, internal, USB,
   network), ✕ power on, △ seat it on the home strip.
 - **BENCH**: every setting, in sections (L2/R2): Video (resolution, SSAA downscaling, downsampling, the
