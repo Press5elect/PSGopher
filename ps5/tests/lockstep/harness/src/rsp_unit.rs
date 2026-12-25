@@ -203,19 +203,9 @@ pub fn run(trials: u64, seed: u64) -> bool {
         // (register 0: the unit runner leaves the interpreter's write to it, which the RSP's loop
         // clears before the next instruction)
         let same = i.gpr[1..] == j.gpr[1..] && i.vpr == j.vpr && i.acc == j.acc && i.flags == j.flags && i.div == j.div && i.mem == j.mem;
-        // a vector store that reaches DMEM's last 16 bytes: Gopher64's interpreter writes on into IMEM
-        // there (ssv/slv/sdv with an aligned element copy past 0xFFF), ParaLLEl-RSP wraps within DMEM
-        // as the RSP's 12-bit DMEM address does: counted apart, as a known difference
-        let at_end = (op >> 26) == 0x3A && {
-            let scale = LS_SCALE[(((op >> 11) & 31) as usize).min(11)];
-            let off = (((op & 0x7F) as i32) << 25) >> 25;
-            (st2.gpr[((op >> 21) & 31) as usize].wrapping_add((off * scale) as u32) & 0xFFF) >= 0xFF0
-        };
         // SPECIAL functs 1, 5 and 44 are undefined: Gopher64 runs them as shifts, ParaLLEl-RSP as no-ops
         let undefined = matches!(name, "special1" | "special5" | "special44");
-        let name = if at_end && !same {
-            format!("{name} at DMEM's end (known difference)")
-        } else if undefined && !same {
+        let name = if undefined && !same {
             format!("{name}, undefined (known difference)")
         } else {
             name.to_string()

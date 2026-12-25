@@ -4,6 +4,17 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
+- Changed: every source moved to its newest revision (2026-12-24): Gopher64 `fb7355a56150`, with its fixes to
+  the RSP (vector stores at DMEM's end wrap; an RSP halted during a DMA stays halted; a loop that polls
+  memory no longer hangs), to the tracking of what the GPU writes, and its refusal of a save state made
+  with the other memory size (the Expansion Pak on or off); libsmb2, libnfs (connections that time out,
+  long folders, guest shares, NFSv4), Dear ImGui, Rust nightly 1.103.
+- Changed: the graphics driver has Crux2 v1.0.25's two new patches: a destroyed buffer's memory is freed
+  before a new one is taken, and waited for when there is none left; memory from the top of the pool on
+  request (not used here).
+- Fixed: the RSP Recompiler never left a loop in which the RSP waits for a value the CPU writes to DMEM (the
+  game stopped): the task goes on in Gopher64's interpreter after 6,144 rounds. Its SLV, SHV, SFV, SWV and
+  STV wrote past DMEM's end into the RSP's program memory: they wrap, as Gopher64's do.
 - Changed: **RACK is a bookcase**: wooden shelves filled with the games' box spines (the box's colour by
   region, the game's colour at the top and on its badge, its name down the spine), a card before each
   letter in A-Z order, the chosen spine pulled out; a filter leaves only its games on the shelves, and

@@ -51,8 +51,10 @@ git clone https://github.com/Press5elect/Crux2.git ../Crux2
 ```
 
 ```bash
-../Crux2/ps5/tools/build-radv-crux2.sh
+MESON=$PWD/ps5/tools/meson-radv.sh ../Crux2/ps5/tools/build-radv-crux2.sh
 ```
+
+(`meson-radv.sh` passes PS5_Vulkan's `-Damd-use-llvm=false` under the option's name in Crux2's Mesa 27.)
 
 It applies Crux2's patches to PS5_Vulkan's Mesa pin on a local `crux2-radv` branch of PS5_Mesa
 (nothing is pushed) and leaves the archive in `../PS5_Vulkan/.deps/native/radv-crux2`, the one

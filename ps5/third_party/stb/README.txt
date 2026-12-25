@@ -1,1 +1,1 @@
-stb_truetype.h and stb_image.h from github.com/nothings/stb at 6b5799bae8a1fe3792691ef4b72ae26434c3e799 (public domain / MIT, see each file's LICENSE section)
+stb_truetype.h and stb_image.h from github.com/nothings/stb at 21866938dc8288aec83f31bb02e655a0d3847cd7 (public domain / MIT, see each file's LICENSE section)

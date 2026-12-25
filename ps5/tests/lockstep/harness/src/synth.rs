@@ -283,7 +283,17 @@ fn main_code() -> Vec<u32> {
     a.li(T2, 0xA408_0000);
     a.sw(ZERO, 0, T2); // SP_PC = 0
     a.ori(T1, ZERO, 0x5); // clear HALT and BROKE
+    a.li(T3, 0xA400_1000);
+    a.andi(T4, S0, 1); // (the flag the task waits for: there already for about half of the tasks)
+    a.sw(T4, 0xE0C - 0x1000, T3);
     a.sw(T1, 0, T0);
+    a.ori(T1, ZERO, 200);
+    a.label("rsp_wait");
+    a.addiu(T1, T1, -1);
+    a.bgtz(T1, "rsp_wait");
+    a.nop();
+    a.ori(T1, ZERO, 1);
+    a.sw(T1, 0xE0C - 0x1000, T3);
     a.label("rsp_busy");
 
     // the RDP: a fill and a SyncFull every 16 rounds
@@ -416,6 +426,12 @@ fn main_code() -> Vec<u32> {
 
 fn rsp_code() -> Vec<u32> {
     let mut a = Asm::new(0);
+    // wait for the VR4300's flag in DMEM: a taken branch back to the instruction before it, which ends
+    // the burst (Gopher64's pull request 1481); an interpreter that runs on never sees the flag
+    a.label("poll");
+    a.lw(1, 0xE0C, 0);
+    a.beq(1, 0, "poll");
+    a.nop();
     // inputs v0..v7 from DMEM 0x000
     for v in 0..8 {
         a.vls(false, 4, v, 0, v as i32, 0); // lqv

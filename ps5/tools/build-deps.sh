@@ -25,9 +25,9 @@ sys="$deps/ports"
 bld="$deps/build"
 mkdir -p "$src" "$sys/include" "$sys/lib" "$bld"
 
-libsmb2_revision=5fdd128012b384ed2a79293611d7f7dbaaa84cc7   # master, 2026-11-25
-libnfs_revision=7306d5f9b8d3f3e7841628453132386812ca0ef3    # master, 2026-11-28 (absolute symlinks followed from the export root)
-imgui_revision=0baafdcd3870bcdf5714a81ee2e4b1cc90ed134c     # master, 2026-11-26 (after v1.93.1)
+libsmb2_revision=994bc153788935882a3079ca2dfc355312d37aba   # master, 2026-12-22
+libnfs_revision=b66a9253162914893ec83d61fb39f30f01a82fb5    # master, 2026-12-22
+imgui_revision=34e18a4b854a19f7fe8bb4e1185d3e332ab0950f     # master, 2026-12-23
 bricolage_revision=84745e5b96261ae5f8c6c856e262fe78d1d6efdd # HEAD, 2026-11-25
 jetbrains_mono_revision=19371302b95d218af43299bce79ddbddd0bc364d # HEAD, 2026-11-25
 

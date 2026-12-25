@@ -1,33 +1,40 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index cdbc25b..e56a765 100644
+index d47931e..230d791 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -22,7 +22,6 @@ sha2 = "0.11"
  tokio = {version = "1.46", features = ["rt-multi-thread", "fs", "process", "macros"] }
  spin_sleep = "1.3"
  encoding_rs = "0.8"
--mimalloc = "0.1"
+-mimalloc = "3.7"
  regex = "1.11"
  tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"], optional = true }
  matchbox_socket = "0.15"
-@@ -40,7 +39,8 @@ quick-xml = { version = "0.42", optional = true }
+@@ -38,9 +37,9 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
+ discord-rich-presence = "1.1"
+ quick-xml = { version = "0.43", optional = true }
  obfstr = { version = "0.4", optional = true }
- rustls = { version = "0.23", default-features = false }
+-rustls = "0.23"
  
 -[target.'cfg(not(target_os = "android"))'.dependencies]
 +[target.'cfg(not(any(target_os = "android", target_vendor = "sie")))'.dependencies]
-+mimalloc = "0.1"
++mimalloc = "3.7"
  slint = { version = "1.16", default-features = false, features = ["compat-1-2", "std", "unstable-winit-030", "backend-winit", "renderer-femtovg-wgpu", "accessibility"], optional = true }
  rfd = {version = "0.18", optional = true }
  dirs = "7.0"
-@@ -48,6 +48,14 @@ open = { version = "5.3", optional = true }
+@@ -48,6 +47,19 @@ open = { version = "5.3", optional = true }
  sdl3-sys = { version = "0.7", features = ["build-from-source-static"] }
  sdl3-ttf-sys = { version = "0.7", features = ["build-static-vendored", "no-sdlttf-harfbuzz", "no-sdlttf-plutosvg"] }
  
++# (aws-lc, rustls' default provider, does not build for the PS5: ring there, below; PSGopher)
++[target.'cfg(not(target_vendor = "sie"))'.dependencies]
++rustls = "0.23"
++
 +# PS5 (PSGopher): SDL3's bindings only; the title links PSGopher's PS5 implementation of the
 +# SDL3 and SDL3_ttf functions Gopher64 calls (ps5/sdl3), and there is no GUI.
 +[target.'cfg(target_vendor = "sie")'.dependencies]
 +dirs = "7.0"
++rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 +webpki-roots = "1.0"
 +sdl3-sys = { version = "0.7", default-features = false, features = ["no-link"] }
 +sdl3-ttf-sys = { version = "0.7", default-features = false, features = ["no-link", "no-sdlttf-harfbuzz", "no-sdlttf-plutosvg"] }
@@ -35,7 +42,7 @@ index cdbc25b..e56a765 100644
  [target.'cfg(target_os = "android")'.dependencies]
  slint = { version = "1.16", default-features = false, features = ["compat-1-2", "std", "backend-android-activity-06", "accessibility"], optional = true }
  jni = "0.22"
-@@ -69,6 +77,13 @@ cc = { version = "1.2", features = ["parallel"] }
+@@ -69,6 +81,13 @@ cc = { version = "1.2", features = ["parallel"] }
  lto = "thin"
  strip = true
  
@@ -219,7 +226,7 @@ index d4bd4a1..3ad94a6 100644
 +    println!("cargo::rustc-cfg=psgopher_rsp_jit");
 +}
 diff --git a/parallel-rdp/interface.cpp b/parallel-rdp/interface.cpp
-index b741e0d..4416a91 100644
+index 67a39b3..2d76589 100644
 --- a/parallel-rdp/interface.cpp
 +++ b/parallel-rdp/interface.cpp
 @@ -20,6 +20,124 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
@@ -347,7 +354,7 @@ index b741e0d..4416a91 100644
  #define DP_STATUS_XBUS_DMA 0x01
  #define DP_STATUS_FREEZE 0x02
  #define DP_STATUS_FLUSH 0x04
-@@ -243,6 +361,77 @@ static bool texture_load_snapshot_filter(uint32_t address, uint32_t length) {
+@@ -260,6 +378,77 @@ static bool texture_load_snapshot_filter(uint32_t address, uint32_t length) {
    return false;
  }
  
@@ -425,7 +432,7 @@ index b741e0d..4416a91 100644
  static TTF_Font *message_font;
  static std::queue<Message> messages;
  
-@@ -427,6 +616,36 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
+@@ -444,6 +633,36 @@ bool sdl_event_filter(void *userdata, SDL_Event *event) {
      case USER_EVENT_FAST_FORWARD:
        callback.enable_speedlimiter = !callback.enable_speedlimiter;
        break;
@@ -462,7 +469,7 @@ index b741e0d..4416a91 100644
      default:
        break;
      }
-@@ -459,6 +678,68 @@ JoystickEvent get_joystick_event() {
+@@ -476,6 +695,68 @@ JoystickEvent get_joystick_event() {
  
  void rdp_idle() { processor->idle(); }
  
@@ -531,7 +538,7 @@ index b741e0d..4416a91 100644
  static void rdp_new_processor() {
    RDP::CommandProcessorFlags flags =
        RDP::COMMAND_PROCESSOR_FLAG_HOST_VISIBLE_HIDDEN_RDRAM_BIT |
-@@ -480,6 +761,14 @@ static void rdp_new_processor() {
+@@ -497,6 +778,14 @@ static void rdp_new_processor() {
    processor = new RDP::CommandProcessor(wsi->get_device(), gfx_info.RDRAM, 0,
                                          gfx_info.RDRAM_SIZE,
                                          gfx_info.RDRAM_SIZE / 2, flags);
@@ -546,7 +553,7 @@ index b741e0d..4416a91 100644
    g_tmem = processor->get_tmem();
    if (!g_tmem) {
      LOGE("Failed to get tmem\n");
-@@ -496,6 +785,28 @@ static void rdp_new_processor() {
+@@ -513,6 +802,28 @@ static void rdp_new_processor() {
  
    synchronous_rdram_uploads =
        single_threaded && !processor->is_rdram_host_coherent();
@@ -575,7 +582,7 @@ index b741e0d..4416a91 100644
    // Staging uploads that run on this thread cannot race CPU writes, so track
    // the blocks the GPU may write within each readback page in that mode.
    rdram_tracker.reset(gfx_info.RDRAM_SIZE,
-@@ -547,10 +858,24 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+@@ -565,10 +876,24 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
    }
  
    gfx_info = _gfx_info;
@@ -600,7 +607,7 @@ index b741e0d..4416a91 100644
    } else {
      fragment_spirv = plain_fragment_spirv;
      fragment_size = sizeof(plain_fragment_spirv);
-@@ -575,13 +900,29 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+@@ -593,13 +918,29 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
      rdp_close();
      return false;
    }
@@ -630,10 +637,10 @@ index b741e0d..4416a91 100644
  
    if (!processor->device_is_supported()) {
      LOGE("Failed to init parallel-rdp processor.\n");
-@@ -606,6 +947,16 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
+@@ -624,6 +965,16 @@ bool rdp_init(void *_window, GFX_INFO _gfx_info, const void *font,
  
    callback.emu_running = true;
-   callback.enable_speedlimiter = true;
+   callback.enable_speedlimiter = enable_speedlimiter;
 +#ifdef PSGOPHER
 +  // GPU timing's flag, read once a game; a benchmark run without the speed limiter (benchmark.txt's
 +  // `unlimited`): off from the start, not toggled by an event that a later one can undo (M3)
@@ -647,7 +654,7 @@ index b741e0d..4416a91 100644
    callback.paused = false;
    callback.save_state_slot = save_state_slot;
    crop_letterbox = false;
-@@ -642,6 +993,14 @@ void rdp_close() {
+@@ -660,6 +1011,14 @@ void rdp_close() {
      TTF_CloseFont(achievement_challenge_indicator_font);
      achievement_challenge_indicator_font = nullptr;
    }
@@ -662,7 +669,7 @@ index b741e0d..4416a91 100644
    if (processor) {
      delete processor;
      processor = nullptr;
-@@ -733,9 +1092,400 @@ static uint32_t pop_message_callback(void *userdata, SDL_TimerID timerID,
+@@ -751,9 +1110,400 @@ static uint32_t pop_message_callback(void *userdata, SDL_TimerID timerID,
    return 0;
  }
  
@@ -1063,7 +1070,7 @@ index b741e0d..4416a91 100644
    options.blend_previous_frame = !gfx_info.ssaa;
    options.upscale_deinterlacing = gfx_info.ssaa;
    if (gfx_info.ssaa) {
-@@ -754,6 +1504,7 @@ static void render_frame(Vulkan::Device &device) {
+@@ -772,6 +1522,7 @@ static void render_frame(Vulkan::Device &device) {
        break;
      }
    }
@@ -1071,7 +1078,7 @@ index b741e0d..4416a91 100644
  
    if (crop_letterbox && gfx_info.widescreen) {
      options.crop_rect.enable = true;
-@@ -765,8 +1516,28 @@ static void render_frame(Vulkan::Device &device) {
+@@ -783,8 +1534,28 @@ static void render_frame(Vulkan::Device &device) {
        options.crop_rect.bottom = 30;
      }
    }
@@ -1100,7 +1107,7 @@ index b741e0d..4416a91 100644
  
    Vulkan::ResourceLayout vertex_layout = {};
    Vulkan::ResourceLayout fragment_layout = {};
-@@ -776,16 +1547,107 @@ static void render_frame(Vulkan::Device &device) {
+@@ -794,16 +1565,107 @@ static void render_frame(Vulkan::Device &device) {
      fragment_layout.push_constant_size = sizeof(Push);
  
    // This request is cached.
@@ -1208,7 +1215,7 @@ index b741e0d..4416a91 100644
  
      cmd->set_program(program);
  
-@@ -800,7 +1662,11 @@ static void render_frame(Vulkan::Device &device) {
+@@ -818,7 +1680,11 @@ static void render_frame(Vulkan::Device &device) {
      if (image) {
        calculate_viewport(&vp.x, &vp.y, &vp.width, &vp.height,
                           image->get_height() /
@@ -1220,7 +1227,7 @@ index b741e0d..4416a91 100644
  
        if (gfx_info.crt) {
          // Set shader parameters
-@@ -813,13 +1679,39 @@ static void render_frame(Vulkan::Device &device) {
+@@ -831,13 +1697,39 @@ static void render_frame(Vulkan::Device &device) {
          cmd->push_constants(&push, 0, sizeof(push));
        }
  
@@ -1260,7 +1267,7 @@ index b741e0d..4416a91 100644
      if (!messages.empty()) {
        Message *message = &messages.front();
        if (!message->image) {
-@@ -846,17 +1738,52 @@ static void render_frame(Vulkan::Device &device) {
+@@ -864,17 +1756,52 @@ static void render_frame(Vulkan::Device &device) {
      if (messages.empty() && display_fps && fps_image) {
        draw_fps(cmd, vp);
      }
@@ -1313,7 +1320,7 @@ index b741e0d..4416a91 100644
    auto &device = wsi->get_device();
    render_frame(device);
  }
-@@ -870,9 +1797,53 @@ void rdp_update_screen() {
+@@ -888,9 +1815,53 @@ void rdp_update_screen() {
    void *android_pointer = SDL_GetPointerProperty(
        props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
    if (android_pointer && wsi_platform->is_surface_valid()) {
@@ -1367,7 +1374,7 @@ index b741e0d..4416a91 100644
  #ifdef __ANDROID__
    } else {
      SDL_PumpEvents();
-@@ -904,9 +1875,15 @@ void rdp_check_rdram(uint32_t address, uint32_t length, bool write) {
+@@ -922,9 +1893,15 @@ void rdp_check_rdram(uint32_t address, uint32_t length, bool write) {
    if (stamp <= completed)
      return;
    // Signal the queued commands if they haven't been submitted yet.
@@ -1383,7 +1390,7 @@ index b741e0d..4416a91 100644
  }
  
  size_t rdp_state_size() {
-@@ -933,6 +1910,56 @@ void rdp_save_state(uint8_t *state) {
+@@ -951,6 +1928,56 @@ void rdp_save_state(uint8_t *state) {
           &snapshot, sizeof(snapshot));
  }
  
@@ -1440,7 +1447,7 @@ index b741e0d..4416a91 100644
  void rdp_load_state(GFX_INFO _gfx_info, const uint8_t *state,
                      size_t state_size) {
    gfx_info = _gfx_info;
-@@ -956,6 +1983,11 @@ void rdp_load_state(GFX_INFO _gfx_info, const uint8_t *state,
+@@ -974,6 +2001,11 @@ void rdp_load_state(GFX_INFO _gfx_info, const uint8_t *state,
               processor->get_hidden_rdram_size(),
           sizeof(snapshot));
    processor->load_render_state(snapshot);
@@ -1452,7 +1459,7 @@ index b741e0d..4416a91 100644
  }
  
  static void push_onscreen_message(void *data) {
-@@ -987,8 +2019,12 @@ static const uint64_t RDP_SCANLINE_CLOCKS = 16;
+@@ -1005,8 +2037,12 @@ static const uint64_t RDP_SCANLINE_CLOCKS = 16;
  static const uint64_t RDP_SYNC_CLOCKS = 50;
  
  // RDP clocks (62.5 MHz) to CPU cycles (93.75 MHz)
@@ -1466,7 +1473,7 @@ index b741e0d..4416a91 100644
  }
  
  static uint64_t rdp_pixel_clocks(uint64_t pixels) {
-@@ -1068,58 +2104,209 @@ static uint64_t rdp_triangle_pixels(const uint32_t *cmd) {
+@@ -1086,58 +2122,209 @@ static uint64_t rdp_triangle_pixels(const uint32_t *cmd) {
    return uint64_t(width) * rdp_scissor_rows(top, bottom) / 2;
  }
  
@@ -1718,7 +1725,7 @@ index b741e0d..4416a91 100644
    while (rdp_device.cmd_cur - rdp_device.cmd_ptr < 0) {
      uint32_t w1 = rdp_device.cmd_data[2 * rdp_device.cmd_cur];
      uint32_t w2 = rdp_device.cmd_data[2 * rdp_device.cmd_cur + 1];
-@@ -1136,8 +2323,10 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1154,8 +2341,10 @@ uint64_t rdp_process_commands(uint64_t now) {
        processor->enqueue_command(cmd_length * 2,
                                   &rdp_device.cmd_data[2 * rdp_device.cmd_cur]);
  
@@ -1731,7 +1738,7 @@ index b741e0d..4416a91 100644
      } else if (command >= 0x08 && command <= 0x0F) {
        rdp_add_busy(RDP_PRIMITIVE_SETUP_CLOCKS +
                     rdp_pixel_clocks(rdp_triangle_pixels(
-@@ -1205,7 +2394,19 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1223,7 +2412,19 @@ uint64_t rdp_process_commands(uint64_t now) {
        break;
      case RDP::Op::SetTextureImage:
        rdp_device.frame_buffer_info.texture_pixel_size = (w1 >> 19) & 0x3;
@@ -1751,7 +1758,7 @@ index b741e0d..4416a91 100644
      case RDP::Op::SetScissor: {
        uint32_t upper_left_x = ((w1 >> 12) & 0xFFF) >> 2;
        uint32_t upper_left_y = (w1 & 0xFFF) >> 2;
-@@ -1233,9 +2434,14 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1251,9 +2452,14 @@ uint64_t rdp_process_commands(uint64_t now) {
        rdp_device.frame_buffer_info.depth_update =
            depth_allowed && (w2 & (1u << 5));
      } break;
@@ -1768,7 +1775,7 @@ index b741e0d..4416a91 100644
        interrupt_timer = rdp_device.busy_until - now;
        break;
      default:
-@@ -1252,6 +2458,104 @@ uint64_t rdp_process_commands(uint64_t now) {
+@@ -1270,6 +2476,104 @@ uint64_t rdp_process_commands(uint64_t now) {
    return interrupt_timer;
  }
  
@@ -1873,7 +1880,7 @@ index b741e0d..4416a91 100644
  static void rdp_set_fps_callback(void *userdata) {
    FPS_DATA *data = (FPS_DATA *)userdata;
    if (!wsi) {
-@@ -1264,7 +2568,21 @@ static void rdp_set_fps_callback(void *userdata) {
+@@ -1282,7 +2586,21 @@ static void rdp_set_fps_callback(void *userdata) {
    delete data;
  }
  
@@ -1896,10 +1903,10 @@ index b741e0d..4416a91 100644
      FPS_DATA *data = new FPS_DATA;
      data->fps = fps;
 diff --git a/parallel-rdp/interface.hpp b/parallel-rdp/interface.hpp
-index 019469d..0aa63b5 100644
+index 2a55256..cb41c7e 100644
 --- a/parallel-rdp/interface.hpp
 +++ b/parallel-rdp/interface.hpp
-@@ -64,8 +64,13 @@ void rdp_translate_busy_until(uint64_t old_count, uint64_t new_count);
+@@ -65,8 +65,13 @@ void rdp_translate_busy_until(uint64_t old_count, uint64_t new_count);
  void rdp_idle();
  void rdp_onscreen_message(const char *message, MESSAGE_LENGTH milliseconds);
  void rdp_check_rdram(uint32_t address, uint32_t length, bool write);
@@ -11959,7 +11966,7 @@ index e8f6740..7578876 100644
      device: &mut device::Device,
      handler: fn(&mut device::Device, u64, u32, u32),
 diff --git a/src/device/rsp_cpu.rs b/src/device/rsp_cpu.rs
-index 7581053..d33f3f6 100644
+index 7581053..00539f3 100644
 --- a/src/device/rsp_cpu.rs
 +++ b/src/device/rsp_cpu.rs
 @@ -19,6 +19,21 @@ pub struct Instructions {
@@ -11973,8 +11980,8 @@ index 7581053..d33f3f6 100644
 +
 +// PSGopher: Plain handlers cannot change the control flow or end the burst and read neither SP_PC,
 +// the branch state nor the cycle counter (everything but branches, jumps, BREAK and COP0).
-+// Branch handlers (the branches and jumps) read SP_PC and the branch state and set the branch
-+// state, nothing else of run()'s. Other: BREAK, MFC0/MTC0.
++// Branch handlers (the branches and jumps) read SP_PC and the branch state, set the branch state and
++// may set sync_point (a branch back to the instruction before it), nothing else of run()'s. Other: BREAK, MFC0/MTC0.
 +#[derive(PartialEq, Copy, Clone, Default)]
 +pub enum RunClass {
 +    Plain,
@@ -11984,15 +11991,16 @@ index 7581053..d33f3f6 100644
  }
  
  #[derive(PartialEq, Copy, Clone, Default, serde::Serialize, serde::Deserialize)]
-@@ -130,6 +145,82 @@ pub fn run(device: &mut device::Device) -> u64 {
+@@ -130,6 +145,87 @@ pub fn run(device: &mut device::Device) -> u64 {
      device.rsp.cpu.cycle_counter = 0;
      device.rsp.cpu.running = true;
      loop {
 +        // PSGopher: straight-line loop. While no branch is pending and the burst is not to end
 +        // after this instruction, Plain instructions (see RunClass) run here with SP_PC and the
 +        // pipeline/cycle accounting kept in locals, and Branch instructions with their delay slot
-+        // when that is Plain. Those handlers cannot change broken or sync_point, Plain ones read
-+        // neither SP_PC nor the branch state, and Branch ones are given SP_PC, so the result is
++        // when that is Plain. Those handlers cannot change broken, only a Branch one can set
++        // sync_point, Plain ones read neither SP_PC nor the branch state, and Branch ones are given
++        // SP_PC and followed by the general loop's check of sync_point, so the result is
 +        // the same as the general loop below, which runs every other instruction as before.
 +        if device.rsp.cpu.branch_state.state == device::cpu::State::Step
 +            && !device.rsp.cpu.sync_point
@@ -12033,8 +12041,9 @@ index 7581053..d33f3f6 100644
 +                        let taken =
 +                            device.rsp.cpu.branch_state.state == device::cpu::State::Take;
 +                        let slot = device.rsp.cpu.instructions[(pc >> 2) as usize & 0x3FF];
-+                        if slot.class != RunClass::Plain {
-+                            // the general loop runs the delay slot
++                        if slot.class != RunClass::Plain || device.rsp.cpu.sync_point {
++                            // the general loop runs the delay slot (or the burst ends here, at a
++                            // branch back to the instruction before it: a loop that polls)
 +                            device.rsp.cpu.branch_state.state = if taken {
 +                                device::cpu::State::DelaySlotTaken
 +                            } else {
@@ -12062,12 +12071,15 @@ index 7581053..d33f3f6 100644
 +                device.rsp.cpu.pipeline_full = full;
 +                device.rsp.cpu.cycle_counter = cycles;
 +            }
++            if device.rsp.cpu.sync_point {
++                break; // (as the general loop's end, after the branch)
++            }
 +        }
 +
          device.rsp.cpu.gpr[0] = 0; // gpr 0 is read only
  
          let instruction = device.rsp.cpu.instructions
-@@ -207,6 +298,7 @@ pub fn decode_opcode(device: &device::Device, opcode: u32) -> Instructions {
+@@ -207,6 +303,7 @@ pub fn decode_opcode(device: &device::Device, opcode: u32) -> Instructions {
              opcode,
              func: device.rsp.cpu.vec_instrs[(opcode & 0x3F) as usize],
              instruction_type: InstructionType::Vu,
@@ -12075,7 +12087,7 @@ index 7581053..d33f3f6 100644
          };
      }
  
-@@ -241,6 +333,28 @@ pub fn decode_opcode(device: &device::Device, opcode: u32) -> Instructions {
+@@ -241,6 +338,28 @@ pub fn decode_opcode(device: &device::Device, opcode: u32) -> Instructions {
          opcode,
          func,
          instruction_type: InstructionType::Su,
@@ -12105,7 +12117,7 @@ index 7581053..d33f3f6 100644
  }
  
 diff --git a/src/device/rsp_interface.rs b/src/device/rsp_interface.rs
-index 2823aef..29917f3 100644
+index 70cbf9f..0bb0ef2 100644
 --- a/src/device/rsp_interface.rs
 +++ b/src/device/rsp_interface.rs
 @@ -6,7 +6,7 @@ const SP_DRAM_ADDR_REG: usize = 1;
@@ -12215,7 +12227,7 @@ index 2823aef..29917f3 100644
      device.rsp.cpu.sync_point = true;
  
      if device.rsp.regs[SP_DMA_BUSY_REG] != 0 {
-@@ -303,6 +337,7 @@ pub fn read_regs(
+@@ -305,6 +339,7 @@ pub fn read_regs(
      address: u64,
      _access_size: device::memory::AccessSize,
  ) -> u32 {
@@ -12223,7 +12235,7 @@ index 2823aef..29917f3 100644
      if !device.rsp.cpu.running {
          device::cop0::add_cycles(device, 20);
      }
-@@ -338,6 +373,7 @@ pub fn read_regs(
+@@ -340,6 +375,7 @@ pub fn read_regs(
  }
  
  pub fn write_regs(device: &mut device::Device, address: u64, value: u32, mask: u32) {
@@ -12231,7 +12243,7 @@ index 2823aef..29917f3 100644
      let reg = (address & 0xFFFF) >> 2;
      match reg as usize {
          SP_STATUS_REG => {
-@@ -369,11 +405,13 @@ pub fn read_regs2(
+@@ -371,11 +407,13 @@ pub fn read_regs2(
      address: u64,
      _access_size: device::memory::AccessSize,
  ) -> u32 {
@@ -12245,7 +12257,7 @@ index 2823aef..29917f3 100644
      let reg = (address & 0xFFFF) >> 2;
      match reg as usize {
          SP_PC_REG => {
-@@ -397,7 +435,9 @@ fn update_sp_status(device: &mut device::Device, w: u32) {
+@@ -399,7 +437,9 @@ fn update_sp_status(device: &mut device::Device, w: u32) {
          device.rsp.regs[SP_STATUS_REG] &= !SP_STATUS_HALT
      }
      if w & SP_SET_HALT != 0 && w & SP_CLR_HALT == 0 {
@@ -12253,10 +12265,10 @@ index 2823aef..29917f3 100644
 +        if !device.rsp.task.on {
 +            device::events::remove_event(device, device::events::EVENT_TYPE_SP);
 +        }
-         device.rsp.regs[SP_STATUS_REG] |= SP_STATUS_HALT
+         device.rsp.regs[SP_STATUS_REG] |= SP_STATUS_HALT;
+         device.rsp.run_after_dma = false;
      }
- 
-@@ -408,11 +448,19 @@ fn update_sp_status(device: &mut device::Device, w: u32) {
+@@ -411,11 +451,19 @@ fn update_sp_status(device: &mut device::Device, w: u32) {
  
      /* clear SP interrupt */
      if (w & SP_CLR_INTR) != 0 && (w & SP_SET_INTR) == 0 {
@@ -12278,7 +12290,7 @@ index 2823aef..29917f3 100644
      }
  
      /* clear / set single step */
-@@ -497,10 +545,19 @@ fn update_sp_status(device: &mut device::Device, w: u32) {
+@@ -500,10 +548,19 @@ fn update_sp_status(device: &mut device::Device, w: u32) {
  
      if device.rsp.regs[SP_STATUS_REG] & SP_STATUS_HALT == 0 && was_halted {
          device.rsp.cpu.broken = false;
@@ -12298,7 +12310,7 @@ index 2823aef..29917f3 100644
  fn do_task(device: &mut device::Device) {
      // single-step mode: the burst ends after one instruction
      device.rsp.cpu.sync_point = device.rsp.regs[SP_STATUS_REG] & SP_STATUS_SSTEP != 0;
-@@ -508,8 +565,16 @@ fn do_task(device: &mut device::Device) {
+@@ -511,8 +568,16 @@ fn do_task(device: &mut device::Device) {
      device.rdp.last_status_value = 0;
      if device.rsp.regs[SP_DMA_BUSY_REG] == 1 {
          device.rsp.run_after_dma = true
@@ -12315,7 +12327,7 @@ index 2823aef..29917f3 100644
  
          device::events::create_event(device, device::events::EVENT_TYPE_SP, timer)
      }
-@@ -523,6 +588,11 @@ fn apply_pending_status(device: &mut device::Device) {
+@@ -526,6 +591,11 @@ fn apply_pending_status(device: &mut device::Device) {
  }
  
  pub fn rsp_event(device: &mut device::Device) {
@@ -12327,7 +12339,7 @@ index 2823aef..29917f3 100644
      apply_pending_status(device);
      if device.rsp.cpu.broken {
          device.rsp.regs[SP_STATUS_REG] |= SP_STATUS_HALT | SP_STATUS_BROKE;
-@@ -546,4 +616,5 @@ pub fn rsp_event(device: &mut device::Device) {
+@@ -549,4 +619,5 @@ pub fn rsp_event(device: &mut device::Device) {
  pub fn init(device: &mut device::Device) {
      device.rsp.regs[SP_STATUS_REG] = 1;
      device::rsp_cpu::init(device);
@@ -12973,7 +12985,7 @@ index 0000000..f7c7874
 +    }
 +}
 diff --git a/src/device/rsp_su_instructions.rs b/src/device/rsp_su_instructions.rs
-index c8689f1..b4050e1 100644
+index 14b00cd..6ecc1b1 100644
 --- a/src/device/rsp_su_instructions.rs
 +++ b/src/device/rsp_su_instructions.rs
 @@ -132,12 +132,103 @@ fn get_vpr64(vpr: __m128i, element: u8) -> u64 {
@@ -13084,7 +13096,7 @@ index c8689f1..b4050e1 100644
  }
  
  // A branch or jump in the delay slot of a taken branch is ignored.
-@@ -611,18 +702,38 @@ pub fn cfc2(device: &mut device::Device, opcode: u32) {
+@@ -617,18 +708,38 @@ pub fn cfc2(device: &mut device::Device, opcode: u32) {
      }
  }
  
@@ -13134,7 +13146,7 @@ index c8689f1..b4050e1 100644
      }
  }
  
-@@ -689,10 +800,10 @@ pub fn lbv(device: &mut device::Device, opcode: u32) {
+@@ -695,10 +806,10 @@ pub fn lbv(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn lsv(device: &mut device::Device, opcode: u32) {
@@ -13147,7 +13159,7 @@ index c8689f1..b4050e1 100644
  
      if element.is_multiple_of(2) {
          modify_vpr16(
-@@ -702,24 +813,22 @@ pub fn lsv(device: &mut device::Device, opcode: u32) {
+@@ -708,24 +819,22 @@ pub fn lsv(device: &mut device::Device, opcode: u32) {
                  | (device.rsp.mem[((address + 1) & 0xFFF) as usize] as u16),
          );
      } else {
@@ -13182,7 +13194,7 @@ index c8689f1..b4050e1 100644
  
      if element.is_multiple_of(4) {
          // Optimize for aligned access when possible
-@@ -743,24 +852,22 @@ pub fn llv(device: &mut device::Device, opcode: u32) {
+@@ -749,24 +858,22 @@ pub fn llv(device: &mut device::Device, opcode: u32) {
              value,
          );
      } else {
@@ -13217,7 +13229,7 @@ index c8689f1..b4050e1 100644
  
      if element.is_multiple_of(8) {
          // Optimize for aligned access when possible
-@@ -784,52 +891,33 @@ pub fn ldv(device: &mut device::Device, opcode: u32) {
+@@ -790,52 +897,33 @@ pub fn ldv(device: &mut device::Device, opcode: u32) {
              value,
          );
      } else {
@@ -13290,7 +13302,7 @@ index c8689f1..b4050e1 100644
          }
      }
  }
-@@ -838,34 +926,16 @@ pub fn lrv(device: &mut device::Device, opcode: u32) {
+@@ -844,34 +932,16 @@ pub fn lrv(device: &mut device::Device, opcode: u32) {
      let mut address = device.rsp.cpu.gpr[rs(opcode) as usize]
          .wrapping_add(sign_extend_7bit_offset(voffset(opcode), 4));
  
@@ -13333,7 +13345,7 @@ index c8689f1..b4050e1 100644
          }
      }
  }
-@@ -876,15 +946,7 @@ pub fn lpv(device: &mut device::Device, opcode: u32) {
+@@ -882,15 +952,7 @@ pub fn lpv(device: &mut device::Device, opcode: u32) {
  
      let index = ((address & 7) as u8).wrapping_sub(velement(opcode));
      address &= !7;
@@ -13350,7 +13362,7 @@ index c8689f1..b4050e1 100644
  }
  
  pub fn luv(device: &mut device::Device, opcode: u32) {
-@@ -893,15 +955,7 @@ pub fn luv(device: &mut device::Device, opcode: u32) {
+@@ -899,15 +961,7 @@ pub fn luv(device: &mut device::Device, opcode: u32) {
  
      let index = ((address & 7) as u8).wrapping_sub(velement(opcode));
      address &= !7;
@@ -13367,7 +13379,7 @@ index c8689f1..b4050e1 100644
  }
  
  pub fn lhv(device: &mut device::Device, opcode: u32) {
-@@ -910,15 +964,7 @@ pub fn lhv(device: &mut device::Device, opcode: u32) {
+@@ -916,15 +970,7 @@ pub fn lhv(device: &mut device::Device, opcode: u32) {
  
      let index = ((address & 7) as u8).wrapping_sub(velement(opcode));
      address &= !7;
@@ -13384,7 +13396,7 @@ index c8689f1..b4050e1 100644
  }
  
  pub fn lfv(device: &mut device::Device, opcode: u32) {
-@@ -999,10 +1045,10 @@ pub fn sbv(device: &mut device::Device, opcode: u32) {
+@@ -1005,10 +1051,10 @@ pub fn sbv(device: &mut device::Device, opcode: u32) {
  }
  
  pub fn ssv(device: &mut device::Device, opcode: u32) {
@@ -13394,10 +13406,10 @@ index c8689f1..b4050e1 100644
  
 -    let mut element = velement(opcode);
 +    let element = velement(opcode);
+     let start = (address & 0xFFF) as usize;
  
-     if element.is_multiple_of(2) {
-         let start = (address & 0xFFF) as usize;
-@@ -1010,21 +1056,16 @@ pub fn ssv(device: &mut device::Device, opcode: u32) {
+     if element.is_multiple_of(2) && start <= 0xFFE {
+@@ -1016,21 +1062,16 @@ pub fn ssv(device: &mut device::Device, opcode: u32) {
              &get_vpr16(device.rsp.cpu.vpr[rt(opcode) as usize], element / 2).to_be_bytes(),
          );
      } else {
@@ -13420,10 +13432,10 @@ index c8689f1..b4050e1 100644
  
 -    let mut element = velement(opcode);
 +    let element = velement(opcode);
+     let start = (address & 0xFFF) as usize;
  
-     if element.is_multiple_of(4) {
-         let start = (address & 0xFFF) as usize;
-@@ -1032,21 +1073,16 @@ pub fn slv(device: &mut device::Device, opcode: u32) {
+     if element.is_multiple_of(4) && start <= 0xFFC {
+@@ -1038,21 +1079,16 @@ pub fn slv(device: &mut device::Device, opcode: u32) {
              &get_vpr32(device.rsp.cpu.vpr[rt(opcode) as usize], element / 4).to_be_bytes(),
          );
      } else {
@@ -13446,10 +13458,10 @@ index c8689f1..b4050e1 100644
  
 -    let mut element = velement(opcode);
 +    let element = velement(opcode);
+     let start = (address & 0xFFF) as usize;
  
-     if element.is_multiple_of(8) {
-         let start = (address & 0xFFF) as usize;
-@@ -1054,34 +1090,25 @@ pub fn sdv(device: &mut device::Device, opcode: u32) {
+     if element.is_multiple_of(8) && start <= 0xFF8 {
+@@ -1060,34 +1096,25 @@ pub fn sdv(device: &mut device::Device, opcode: u32) {
              &get_vpr64(device.rsp.cpu.vpr[rt(opcode) as usize], element / 8).to_be_bytes(),
          );
      } else {
@@ -13494,7 +13506,7 @@ index c8689f1..b4050e1 100644
      }
  }
  
-@@ -1089,22 +1116,15 @@ pub fn srv(device: &mut device::Device, opcode: u32) {
+@@ -1095,22 +1122,15 @@ pub fn srv(device: &mut device::Device, opcode: u32) {
      let mut address = device.rsp.cpu.gpr[rs(opcode) as usize]
          .wrapping_add(sign_extend_7bit_offset(voffset(opcode), 4));
  
@@ -13656,7 +13668,7 @@ index 593659b..e6abf06 100644
      device.vi.regs[VI_H_SYNC_REG] = 0x7ff;
      schedule_field(device, device.cpu.cop0.regs[device::cop0::COP0_COUNT_REG]);
 diff --git a/src/lib.rs b/src/lib.rs
-index 4e51a1b..5c3dfec 100644
+index 30aa959..3d8906f 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -3,6 +3,14 @@
@@ -13693,7 +13705,7 @@ index 4e51a1b..5c3dfec 100644
      #[arg(short, long)]
      pub fullscreen: bool,
      #[arg(long)]
-@@ -127,6 +147,11 @@ pub fn create_runtime() -> (tokio::sync::oneshot::Sender<()>, tokio::runtime::Ha
+@@ -133,6 +153,11 @@ pub fn create_runtime() -> (tokio::sync::oneshot::Sender<()>, tokio::runtime::Ha
      let (close_tx, close_rx) = tokio::sync::oneshot::channel::<()>();
  
      std::thread::spawn(move || {
@@ -13705,7 +13717,7 @@ index 4e51a1b..5c3dfec 100644
          let rt = tokio::runtime::Runtime::new().expect("Failed to build runtime");
          tx.send(rt.handle().clone()).unwrap();
          rt.block_on(close_rx).unwrap();
-@@ -145,14 +170,46 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
+@@ -151,14 +176,46 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
  
      ui::sdl_hints();
  
@@ -13759,11 +13771,15 @@ index 4e51a1b..5c3dfec 100644
  
          let cheats = if let Some(cheats_file) = args.cheats {
              if let Ok(data) = std::fs::read(cheats_file)
-@@ -184,10 +241,13 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
+@@ -190,14 +247,17 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
              .transpose()?;
          let mut device = device::Device::new(true);
          device.bk2_playback = playback;
 +        device.dd = dd;
+ 
+         if args.disable_speed_limiter {
+             device.ui.speed_limiter.enabled = false;
+         }
  
 -        device.ui.config.ui.recent_roms.retain(|x| *x != game);
 -        device.ui.config.ui.recent_roms.insert(0, game);
@@ -13776,7 +13792,7 @@ index 4e51a1b..5c3dfec 100644
  
          if args.fullscreen {
              device.ui.video.fullscreen = true;
-@@ -227,7 +287,12 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
+@@ -237,7 +297,12 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
                  }
              }
  
@@ -13790,7 +13806,7 @@ index 4e51a1b..5c3dfec 100644
                  (shutdown_tx, usb_handle, device.ui.usb) = ui::usb::init();
              }
          }
-@@ -283,9 +348,9 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
+@@ -293,9 +358,9 @@ pub fn run(args: Args, arg_count: usize) -> std::io::Result<()> {
              None
          };
  
@@ -13804,10 +13820,10 @@ index 4e51a1b..5c3dfec 100644
                  disable_expansion_pak,
 diff --git a/src/psgopher.rs b/src/psgopher.rs
 new file mode 100644
-index 0000000..5d63a92
+index 0000000..fccb8ac
 --- /dev/null
 +++ b/src/psgopher.rs
-@@ -0,0 +1,1704 @@
+@@ -0,0 +1,1710 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Additional term (GPL-3.0 section 7(b)): keep the attribution "PSGopher by Press5elect"; see PSGopher's NOTICE.
 +//! PSGopher (PS5): the entry point the title's `main` calls, and the PS5's folders.
@@ -14639,7 +14655,13 @@ index 0000000..5d63a92
 +    let config = CONFIG
 +        .get_or_init(|| {
 +            let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-+            std::sync::Arc::new(rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth())
++            std::sync::Arc::new(
++                rustls::ClientConfig::builder_with_provider(crate::psgopher_http::tls_provider().into())
++                    .with_safe_default_protocol_versions()
++                    .expect("ring has TLS 1.2 and 1.3")
++                    .with_root_certificates(roots)
++                    .with_no_client_auth(),
++            )
 +        })
 +        .clone();
 +    let failed = |what: &str, why: String| {
@@ -15514,10 +15536,10 @@ index 0000000..5d63a92
 +}
 diff --git a/src/psgopher_http.rs b/src/psgopher_http.rs
 new file mode 100644
-index 0000000..6afd808
+index 0000000..31f90cc
 --- /dev/null
 +++ b/src/psgopher_http.rs
-@@ -0,0 +1,520 @@
+@@ -0,0 +1,533 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Additional term (GPL-3.0 section 7(b)): keep the attribution "PSGopher by Press5elect"; see PSGopher's NOTICE.
 +//! PSGopher (PS5): HTTPS GET for the updater (ps5/host/update_net.cpp): to a buffer or to a file,
@@ -15562,13 +15584,26 @@ index 0000000..6afd808
 +    crate::psgopher::log_line(&format!("update: net: {host}: {what}: {why}"));
 +}
 +
++/// The console's TLS arithmetic: ring (rustls' default, aws-lc, is C that does not build for the PS5;
++/// rustls marks ring's provider deprecated for having no post-quantum key exchange).
++#[allow(deprecated)]
++pub fn tls_provider() -> rustls::crypto::CryptoProvider {
++    rustls::crypto::ring::default_provider()
++}
++
 +fn tls_config() -> std::sync::Arc<rustls::ClientConfig> {
 +    crate::ui::install_default_crypto_provider();
 +    static CONFIG: std::sync::OnceLock<std::sync::Arc<rustls::ClientConfig>> = std::sync::OnceLock::new();
 +    CONFIG
 +        .get_or_init(|| {
 +            let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-+            std::sync::Arc::new(rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth())
++            std::sync::Arc::new(
++                rustls::ClientConfig::builder_with_provider(tls_provider().into())
++                    .with_safe_default_protocol_versions()
++                    .expect("ring has TLS 1.2 and 1.3")
++                    .with_root_certificates(roots)
++                    .with_no_client_auth(),
++            )
 +        })
 +        .clone()
 +}
@@ -16607,7 +16642,7 @@ index 5186b28..4ad325b 100644
  }
  
 diff --git a/src/savestates.rs b/src/savestates.rs
-index e061f62..99668d7 100644
+index 8bc8d34..ec49062 100644
 --- a/src/savestates.rs
 +++ b/src/savestates.rs
 @@ -122,6 +122,8 @@ impl SavestateData {
@@ -16679,7 +16714,7 @@ index e061f62..99668d7 100644
          {
              Some(SavestateData {
                  device: state,
-@@ -345,6 +362,7 @@ fn apply_state(device: &mut device::Device, state: &SavestateData, run_cheats: b
+@@ -347,6 +364,7 @@ fn apply_state(device: &mut device::Device, state: &SavestateData, run_cheats: b
          mem_addr += 4;
      }
  
@@ -16688,10 +16723,24 @@ index e061f62..99668d7 100644
          for i in 0..8 {
              device.memory.icache[line_index].instruction[i] =
 diff --git a/src/ui.rs b/src/ui.rs
-index d23f148..e51f562 100644
+index 0209b35..c859950 100644
 --- a/src/ui.rs
 +++ b/src/ui.rs
-@@ -217,7 +217,11 @@ pub fn get_dirs() -> Dirs {
+@@ -26,7 +26,12 @@ pub const APP_ID: &str = "io.github.gopher64.gopher64";
+ 
+ pub fn install_default_crypto_provider() {
+     if rustls::crypto::CryptoProvider::get_default().is_none() {
+-        rustls::crypto::aws_lc_rs::default_provider()
++        // PSGopher: ring on the PS5 (aws-lc's C sources do not build for it)
++        #[cfg(target_vendor = "sie")]
++        let provider = crate::psgopher_http::tls_provider();
++        #[cfg(not(target_vendor = "sie"))]
++        let provider = rustls::crypto::aws_lc_rs::default_provider();
++        provider
+             .install_default()
+             .expect("Failed to install default rustls crypto provider");
+     }
+@@ -220,7 +225,11 @@ pub fn get_dirs() -> Dirs {
      #[cfg(target_os = "android")]
      return android::get_dirs();
  
@@ -16947,7 +16996,7 @@ index 0fe2469..199860f 100644
  }
  
 diff --git a/src/ui/video.rs b/src/ui/video.rs
-index 2d58833..575dc2f 100644
+index 88385fb..a83c873 100644
 --- a/src/ui/video.rs
 +++ b/src/ui/video.rs
 @@ -38,8 +38,18 @@ pub fn init(device: &mut device::Device, netplay: bool) {
@@ -16970,7 +17019,7 @@ index 2d58833..575dc2f 100644
      }
  
      #[cfg(all(target_os = "android", target_arch = "aarch64"))]
-@@ -194,6 +204,22 @@ pub fn save_state(rdp_state: *mut u8) {
+@@ -195,6 +205,22 @@ pub fn save_state(rdp_state: *mut u8) {
      unsafe { rdp_save_state(rdp_state) }
  }
  
@@ -16993,7 +17042,7 @@ index 2d58833..575dc2f 100644
  pub fn idle() {
      unsafe { rdp_idle() }
  }
-@@ -209,6 +235,8 @@ pub fn load_state(device: &mut device::Device, rdp_state: *const u8, rdp_state_l
+@@ -210,6 +236,8 @@ pub fn load_state(device: &mut device::Device, rdp_state: *const u8, rdp_state_l
  }
  
  pub fn pause_loop(ui: &mut ui::Ui, frame_time: f64) {
@@ -17002,7 +17051,7 @@ index 2d58833..575dc2f 100644
      let mut paused = true;
      let mut frame_advance = false;
      while paused && !frame_advance {
-@@ -291,6 +319,34 @@ pub fn process_rdp_list(now: u64) -> u64 {
+@@ -292,6 +320,34 @@ pub fn process_rdp_list(now: u64) -> u64 {
      unsafe { rdp_process_commands(now) }
  }
  
@@ -17037,7 +17086,7 @@ index 2d58833..575dc2f 100644
  pub fn translate_rdp_busy_until(old_count: u64, new_count: u64) {
      unsafe { rdp_translate_busy_until(old_count, new_count) }
  }
-@@ -302,6 +358,7 @@ pub fn check_rdram_read(address: u32, length: u32) {
+@@ -303,6 +359,7 @@ pub fn check_rdram_read(address: u32, length: u32) {
  
  // emulated write: wait if the RDP has queued reads or writes to this range
  pub fn check_rdram_write(address: u32, length: u32) {

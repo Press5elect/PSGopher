@@ -197,7 +197,7 @@ index 2e874f1..12c3fec 100644
  	       width * height * sizeof(uint32_t));
  	device.unmap_host_buffer(*scanout.buffer, Vulkan::MEMORY_ACCESS_READ_BIT);
 diff --git a/parallel-rdp/rdp_renderer.cpp b/parallel-rdp/rdp_renderer.cpp
-index b6d755f..d695c6f 100644
+index 7439789..1b9da53 100644
 --- a/parallel-rdp/rdp_renderer.cpp
 +++ b/parallel-rdp/rdp_renderer.cpp
 @@ -36,6 +36,32 @@
@@ -472,7 +472,7 @@ index b6d755f..d695c6f 100644
  		if (caps.timestamp)
  		{
  			end_ts = device->write_calibrated_timestamp();
-@@ -3677,8 +3767,14 @@ bool Renderer::supports_subgroup_size_control(uint32_t minimum_size, uint32_t ma
+@@ -3684,8 +3774,14 @@ bool Renderer::supports_subgroup_size_control(uint32_t minimum_size, uint32_t ma
  
  void Renderer::PipelineExecutor::perform_work(const Vulkan::DeferredPipelineCompile &compile) const
  {
@@ -93242,7 +93242,7 @@ index 98a75e0..9e8de98 100644
  	{
  		bool aa = true;
 diff --git a/vulkan/device.cpp b/vulkan/device.cpp
-index 60d791f..ee73991 100644
+index 93520ee..535a325 100644
 --- a/vulkan/device.cpp
 +++ b/vulkan/device.cpp
 @@ -59,6 +59,20 @@ static unsigned get_thread_index()
@@ -93284,7 +93284,7 @@ index 60d791f..ee73991 100644
  	if (initial)
  	{
  		auto staging_buffer = create_image_staging_buffer(create_info, initial);
-@@ -5174,6 +5199,14 @@ RTASHandle Device::create_rtas(const BottomRTASCreateInfo &info, CommandBuffer *
+@@ -5163,6 +5188,14 @@ RTASHandle Device::create_rtas(const BottomRTASCreateInfo &info, CommandBuffer *
  
  BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const void *initial)
  {

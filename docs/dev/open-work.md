@@ -53,6 +53,8 @@ same commit as the change that adds or settles an item ([`workflow.md`](workflow
 | Ignore TLB Exceptions (`ignore_tlb`, off): no romhack that needs it is known here | 2026-11-30 | a romhack that stopped with a TLB exception running past it |
 | The GameShark button and Swap pak for players 2-4 (quick menu): host-tested (the menu's calls, the cheats' unit tests) | 2026-11-30 | a cheat with 88/89 codes; another player's pak message |
 | The CPU Recompiler's inline links and both recompilers' native MULT/DIV and FPU code; the RSP Recompiler's per-run count; the Fast Recompiler's write gate: exact in the lockstep harness, not measured on a console | 2026-11-30 | `a VI: CPU` milliseconds with CPU Recompiler against Original in the same scene |
+| The pins of 2026-12-24 (Gopher64 `fb7355a56150`, libsmb2, libnfs, Dear ImGui, the driver's patches 0023 and 0024, Rust 1.103): host tests, the interface's pictures, the frame generation tests, and the lockstep harness with its own ROM and the RSP unit test; no game run through the harness (its ROMs and probes were not at hand), nothing on a console | 2026-12-25 | a game at 8x, a share's list, updates and covers (TLS: ring, rustls' new default does not build for the PS5) |
+| The RSP Recompiler's way out of a loop that polls DMEM: the harness's ROM only; a loop split over two of its code blocks is not seen | 2026-12-25 | a game that stopped with RSP: Recompiler going on |
 
 ## Unfinished
 

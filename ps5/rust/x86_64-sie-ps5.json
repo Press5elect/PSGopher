@@ -16,6 +16,10 @@
   "metadata": {
     "description": "PSGopher: the PS5 (FreeBSD's ABI and libc, thread-locals emulated as the console's clang makes them); OGBox's spec with vendor sie, Zen 2 and frame pointers",
     "host_tools": false,
+    "standard_library_support": {
+      "default": ["core", "alloc", "std"],
+      "supported": ["core", "alloc", "std"]
+    },
     "std": true,
     "tier": 3
   },

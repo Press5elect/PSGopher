@@ -85,10 +85,10 @@ index 5100e60..caa891d 100644
  	return block;
 diff --git a/psgopher_rsp.h b/psgopher_rsp.h
 new file mode 100644
-index 0000000..5cb31b9
+index 0000000..80436ee
 --- /dev/null
 +++ b/psgopher_rsp.h
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,29 @@
 +// PSGopher: ParaLLEl-RSP inside Gopher64's RSP (its Recompiler mode). The hooks its COP0 calls under
 +// PSGOPHER_INTEGRATION, defined by psgopher_rsp_jit.cpp.
 +// SPDX-License-Identifier: MIT
@@ -111,16 +111,19 @@ index 0000000..5cb31b9
 +	// An SP_STATUS read into rt: nonzero once the task looks like it waits on the CPU (it is then
 +	// handed back to Gopher64's interpreter).
 +	int psgopher_rsp_jit_status_read(RSP::CPUState *rsp, unsigned rt);
++	// Each round of a loop of two instructions: nonzero after more rounds in a row than any loop over
++	// DMEM takes, when it can only be waiting for the CPU (the task is then handed back, as above).
++	int psgopher_rsp_jit_poll(RSP::CPUState *rsp);
 +	// The trace build (PSGOPHER_RSP_TRACE): before each instruction, with the registers written back.
 +	void psgopher_rsp_jit_trace(const RSP::CPUState *rsp, unsigned pc, unsigned instr);
 +}
 +#endif
 diff --git a/psgopher_rsp_jit.cpp b/psgopher_rsp_jit.cpp
 new file mode 100644
-index 0000000..42cabc9
+index 0000000..e221110
 --- /dev/null
 +++ b/psgopher_rsp_jit.cpp
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,297 @@
 +// PSGopher: ParaLLEl-RSP as Gopher64's RSP recompiler (BENCH > Emulation > RSP, Recompiler; off by
 +// default). Gopher64's rsp_parallel.rs runs each RSP task on a worker thread; in this mode the
 +// worker hands the task here: the RSP's state is converted from Gopher64's layout, the task runs in
@@ -187,6 +190,10 @@ index 0000000..42cabc9
 +// SP_STATUS reads in one task after which it is taken to wait on the CPU (cxd4's and
 +// ParaLLEl-RSP's own count)
 +constexpr uint32_t kStatusReadLimit = 0x7fff;
++// rounds in a row of a loop of two instructions (psgopher_rsp_jit_poll): DMEM has 0x1000 bytes to walk
++uint32_t g_polls;
++uint64_t g_poll_at;
++constexpr uint32_t kPollLimit = 0x1800;
 +
 +inline uint32_t be32(const uint8_t *p)
 +{
@@ -309,6 +316,17 @@ index 0000000..42cabc9
 +		return 1;
 +	}
 +
++	int psgopher_rsp_jit_poll(RSP::CPUState *rsp)
++	{
++		// (a round: the two instructions and the branch's delay slot)
++		g_polls = rsp->psg_instructions == g_poll_at + 3 ? g_polls + 1 : 0;
++		g_poll_at = rsp->psg_instructions;
++		if (g_polls < kPollLimit)
++			return 0;
++		g_task->handed_back = 1;
++		return 1;
++	}
++
 +	// The recompiled code freed (a game's start; the unit test's thousands of programs): ParaLLEl-RSP
 +	// keeps every block it compiles, which a game's few microcodes never fill
 +	void psgopher_rsp_jit_reset(void)
@@ -326,6 +344,8 @@ index 0000000..42cabc9
 +		RSP::CPUState &s = cpu.get_state();
 +		g_task = t;
 +		g_status_reads = 0;
++		g_polls = 0;
++		g_poll_at = 0;
 +		g_irq = 0;
 +		t->instructions = t->dma_cycles = 0;
 +		t->broken = t->intr_set = t->handed_back = t->delay_slot = 0;
@@ -550,8 +570,83 @@ index 6647d58..039462c 100644
  			RSP::rsp.ProcessRdpList();
  #endif
  			break;
+diff --git a/rsp/ls.cpp b/rsp/ls.cpp
+index 0544dc3..688bf03 100644
+--- a/rsp/ls.cpp
++++ b/rsp/ls.cpp
+@@ -96,7 +96,7 @@ extern "C"
+ #endif
+ 
+ 		for (unsigned i = e; i < e + 4; i++)
+-			WRITE_MEM_U8(rsp->dmem, addr++, byteFromHalfWords(rsp->cp2.regs[rt].e, i & 0xf));
++			WRITE_MEM_U8(rsp->dmem, addr++ & 0xfff, byteFromHalfWords(rsp->cp2.regs[rt].e, i & 0xf));
+ 	}
+ 
+ 	// Load 64-bit
+@@ -216,7 +216,7 @@ extern "C"
+ 		{
+ 			const unsigned b = e + (i << 1);
+ 			const uint8_t byte = byteFromHalfWords(reg, b & 0xf) << 1 | byteFromHalfWords(reg, b + 1 & 0xf) >> 7;
+-			WRITE_MEM_U8(rsp->dmem, addr + (index + i * 2 & 0xf), byte);
++			WRITE_MEM_U8(rsp->dmem, addr + (index + i * 2 & 0xf) & 0xfff, byte);
+ 		}
+ 	}
+ 
+@@ -240,11 +240,13 @@ extern "C"
+ 			writeByteToHalfWords(rsp->cp2.regs[rt].e, i, byteFromHalfWords(temp, i));
+ 	}
+ 
++// (PSGopher: these stores' addresses kept to DMEM's 12 bits, SLV's, SHV's, SFV's, SWV's and STV's: near
++// DMEM's end they ran on into IMEM)
+ #define RSP_SFV_CASE(a,b,c,d) \
+-	WRITE_MEM_U8(rsp->dmem, addr + base, int16_t(reg[a]) >> 7); \
+-	WRITE_MEM_U8(rsp->dmem, addr + 4 + base, int16_t(reg[b]) >> 7); \
+-	WRITE_MEM_U8(rsp->dmem, addr + (8 + base & 0xf), int16_t(reg[c]) >> 7); \
+-	WRITE_MEM_U8(rsp->dmem, addr + (12 + base & 0xf), int16_t(reg[d]) >> 7);
++	WRITE_MEM_U8(rsp->dmem, addr + base & 0xfff, int16_t(reg[a]) >> 7); \
++	WRITE_MEM_U8(rsp->dmem, addr + 4 + base & 0xfff, int16_t(reg[b]) >> 7); \
++	WRITE_MEM_U8(rsp->dmem, addr + (8 + base & 0xf) & 0xfff, int16_t(reg[c]) >> 7); \
++	WRITE_MEM_U8(rsp->dmem, addr + (12 + base & 0xf) & 0xfff, int16_t(reg[d]) >> 7);
+ 
+ 	void RSP_SFV(RSP::CPUState *rsp, unsigned rt, unsigned e, int offset, unsigned base)
+ 	{
+@@ -279,10 +281,10 @@ extern "C"
+ 			RSP_SFV_CASE(5,6,7,4)
+ 			break;
+ 		default:
+-			WRITE_MEM_U8(rsp->dmem, addr + base, 0);
+-			WRITE_MEM_U8(rsp->dmem, addr + 4 + base, 0);
+-			WRITE_MEM_U8(rsp->dmem, addr + (8 + base & 0xf), 0);
+-			WRITE_MEM_U8(rsp->dmem, addr + (12 + base & 0xf), 0);
++			WRITE_MEM_U8(rsp->dmem, addr + base & 0xfff, 0);
++			WRITE_MEM_U8(rsp->dmem, addr + 4 + base & 0xfff, 0);
++			WRITE_MEM_U8(rsp->dmem, addr + (8 + base & 0xf) & 0xfff, 0);
++			WRITE_MEM_U8(rsp->dmem, addr + (12 + base & 0xf) & 0xfff, 0);
+ 			break;
+ 		}
+ 	}
+@@ -307,7 +309,7 @@ extern "C"
+ 		addr &= ~7;
+ 
+ 		for (unsigned i = e; i < e + 16; i++)
+-			WRITE_MEM_U8(rsp->dmem, addr + (base++ & 0xf), byteFromHalfWords(rsp->cp2.regs[rt].e, i & 0xf));
++			WRITE_MEM_U8(rsp->dmem, addr + (base++ & 0xf) & 0xfff, byteFromHalfWords(rsp->cp2.regs[rt].e, i & 0xf));
+ 	}
+ 
+ 	void RSP_LQV(RSP::CPUState *rsp, unsigned rt, unsigned e, int offset, unsigned base)
+@@ -386,8 +388,8 @@ extern "C"
+ 
+ 		for (unsigned i = rt; i < rt + 8; i++ )
+ 		{
+-			WRITE_MEM_U8(rsp->dmem, addr + (base++ & 0xf), byteFromHalfWords(rsp->cp2.regs[i].e, element++ & 0xf));
+-			WRITE_MEM_U8(rsp->dmem, addr + (base++ & 0xf), byteFromHalfWords(rsp->cp2.regs[i].e, element++ & 0xf));
++			WRITE_MEM_U8(rsp->dmem, addr + (base++ & 0xf) & 0xfff, byteFromHalfWords(rsp->cp2.regs[i].e, element++ & 0xf));
++			WRITE_MEM_U8(rsp->dmem, addr + (base++ & 0xf) & 0xfff, byteFromHalfWords(rsp->cp2.regs[i].e, element++ & 0xf));
+ 		}
+ 	}
+ }
 diff --git a/rsp_jit.cpp b/rsp_jit.cpp
-index 2052404..63e6213 100644
+index 2052404..104a0d1 100644
 --- a/rsp_jit.cpp
 +++ b/rsp_jit.cpp
 @@ -1,11 +1,18 @@
@@ -703,7 +798,36 @@ index 2052404..63e6213 100644
  			// Before we enter into a new block, we have to flush register window since someone can branch here.
  			regs.flush_register_window(_jit);
  			regs.reset();
-@@ -1861,6 +1926,9 @@ Func CPU::jit_region(uint64_t hash, unsigned pc_word, unsigned instruction_count
+@@ -1828,6 +1893,28 @@ Func CPU::jit_region(uint64_t hash, unsigned pc_word, unsigned instruction_count
+ 
+ 		uint32_t instr = state.imem[pc_word + i];
+ 
++#ifdef PSGOPHER_INTEGRATION
++		// PSGopher: the start of a loop of two instructions (the next one a branch back here): microcode
++		// polls DMEM so, and this code would never leave it. Nothing is held in registers here (a label,
++		// or the region's start; a delay slot carried in stays in the state)
++		if ((block_entry[i] || i == 0) && !last_info.branch && i + 1 < instruction_count)
++		{
++			const uint32_t next = state.imem[pc_word + i + 1], op = next >> 26;
++			if ((op == 1 || (op >= 4 && op <= 7)) && (next & 0xffff) == 0xfffe)
++			{
++				jit_begin_call(_jit);
++				jit_pushargr(JIT_REGISTER_STATE);
++				jit_end_call(_jit, reinterpret_cast<jit_pointer_t>(psgopher_rsp_jit_poll));
++				jit_retval(JIT_REGISTER_MODE);
++				jit_node_t *goes_on = jit_beqi(JIT_REGISTER_MODE, 0);
++				jit_movi(JIT_REGISTER_MODE, MODE_CHECK_FLAGS);
++				jit_movi(JIT_REGISTER_NEXT_PC, ((pc_word + i) << 2) & 0xffcu);
++				jit_patch_abs(jit_jmpi(), thunks.return_thunk);
++				jit_patch(goes_on);
++			}
++		}
++#endif
++
+ #ifdef TRACE_DISASM
+ 		mips_disasm += disassemble((pc_word + i) << 2, instr);
+ 		if (last_info.branch)
+@@ -1861,6 +1948,9 @@ Func CPU::jit_region(uint64_t hash, unsigned pc_word, unsigned instruction_count
  
  			// After the first instruction, we might need to resolve a latent delay slot.
  			latent_delay_slot = jit_bnei(scratch_reg, 0);
@@ -713,7 +837,7 @@ index 2052404..63e6213 100644
  			first_info = inst_info;
  		}
  		else if (inst_info.branch && last_info.branch)
-@@ -1887,6 +1955,9 @@ Func CPU::jit_region(uint64_t hash, unsigned pc_word, unsigned instruction_count
+@@ -1887,6 +1977,9 @@ Func CPU::jit_region(uint64_t hash, unsigned pc_word, unsigned instruction_count
  	if (latent_delay_slot)
  	{
  		jit_patch(latent_delay_slot);
@@ -723,7 +847,7 @@ index 2052404..63e6213 100644
  		jit_handle_latent_delay_slot(_jit, first_info);
  	}
  
-@@ -1929,7 +2000,7 @@ ReturnMode CPU::run()
+@@ -1929,7 +2022,7 @@ ReturnMode CPU::run()
  			*state.cp0.cr[CP0_REGISTER_SP_STATUS] |= SP_STATUS_BROKE | SP_STATUS_HALT;
  			if (*state.cp0.cr[CP0_REGISTER_SP_STATUS] & SP_STATUS_INTR_BREAK)
  				*state.cp0.irq |= 1;
