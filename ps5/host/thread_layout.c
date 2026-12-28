@@ -107,6 +107,9 @@ void ps5_title_thread_named(const char *name)
    say("driver thread started: %s", name ? name : "(unnamed)");
    if (atomic_load(&layout_on) && name && strcmp(name, "RADV recorder") == 0)
       pin_calling_thread(DRIVER_MASK, "the driver's recording thread");
+   /* (started by the first submission, on the emulation thread's processor when that is after its first VI) */
+   if (atomic_load(&layout_on) && name && strcmp(name, "RADV submit") == 0)
+      pin_calling_thread(REST_MASK, "the driver's submitting thread");
 }
 
 /* the RSP's worker before each task (Gopher64's rsp_parallel.rs, with the RSP in parallel): the

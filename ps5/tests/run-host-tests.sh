@@ -32,6 +32,29 @@ ${CXX:-g++} -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$roo
     "$root/ps5/elevation/elevation.cpp" "$root/ps5/tests/elevation/elevation_retry_test.cpp" -o "$out/elevation_retry"
 "$out/elevation_retry"
 
+# the firmware versions the two helpers know: the start-up code they are linked with, run here for each
+sdk="$root/.deps/native/ps5-payload-sdk"
+if [[ -f $sdk/.psgopher-crt ]]; then
+    objcopy --weaken-symbol=__crt_syscall --redefine-sym _start=payload_start "$sdk/target/lib/crt1.o" "$out/helper_crt1.o"
+    ${CC:-gcc} -std=gnu11 -O1 -g -Wall -Wextra -no-pie "$root/ps5/tests/elevation/helper_firmware_test.c" "$out/helper_crt1.o" -o "$out/helper_firmware"
+    "$out/helper_firmware"
+else
+    echo "helpers' firmware: skipped (needs ps5/tools/setup-sdk.sh)"
+fi
+
+# how far the driver says the GPU is, while another thread submits (ps5/patches/mesa/0027): the driver's own
+# function, from the Mesa tree ps5/tools/build-radv.sh made
+mesa=${PS5_MESA_FORK:-$root/../PS5_Mesa}
+winsys=src/amd/vulkan/winsys/ps5/radv_ps5_winsys.c
+if git -C "$mesa" cat-file -e "crux2-radv:$winsys" 2>/dev/null; then
+    mkdir -p "$out/driver"
+    git -C "$mesa" show "crux2-radv:$winsys" | sed -n '/^radv_ps5_queue_poll(/,/^}/p' | sed '1i uint64_t' > "$out/driver/poll.c"
+    ${CC:-gcc} -std=gnu11 -O2 -Wall -Wextra -I"$out/driver" "$root/ps5/tests/driver/queue_poll_test.c" -o "$out/driver/queue_poll" -lpthread
+    "$out/driver/queue_poll"
+else
+    echo "driver queue poll: skipped (needs ps5/tools/build-radv.sh)"
+fi
+
 # the game list's search, the title's settings file and the shares file (ps5vfs stood in for)
 ${CXX:-g++} -std=c++20 -O1 -g -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -DPSGOPHER_SHARES_HOST_TEST \
     -I"$root/ps5/host" -I"$root/ps5/vfs" "$root/ps5/tests/test_library.cpp" "$root/ps5/host/library.cpp" "$root/ps5/host/romhack.cpp" "$root/ps5/host/nointro.cpp" \

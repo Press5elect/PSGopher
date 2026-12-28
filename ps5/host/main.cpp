@@ -54,6 +54,7 @@ size_t psgopher_last_error(char *buffer, size_t size);
 bool psgopher_setting_set(const char *name, int64_t value);
 void psgopher_crash_install(void);
 int64_t psgopher_setting_get(const char *name);
+extern "C" void psgopher_log_placement(void); /* videoout_hooks.cpp: where this start put the title */
 /* the core's profiling build (PSGOPHER_PGO=generate): LLVM's profile runtime, linked only then */
 int __llvm_profile_write_file(void) __attribute__((weak));
 void __llvm_profile_set_filename(const char *name) __attribute__((weak));
@@ -446,6 +447,7 @@ int main()
    }
    platform_init("PSGopher");
    say("log: %s (%s)", log_path.empty() ? "none could be written" : log_path.c_str(), log_note.c_str());
+   psgopher_log_placement();
 #ifdef PSGOPHER_BUILD
    say("build: %s", PSGOPHER_BUILD);
 #endif

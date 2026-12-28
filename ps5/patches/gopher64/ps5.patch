@@ -3685,7 +3685,7 @@ index 3ccda0a..9979676 100644
      }
  }
 diff --git a/src/device.rs b/src/device.rs
-index ced2472..8217580 100644
+index 8737011..6882d01 100644
 --- a/src/device.rs
 +++ b/src/device.rs
 @@ -27,6 +27,9 @@ pub mod cop1;
@@ -3850,7 +3850,7 @@ index ced2472..8217580 100644
                  fifo: [rsp_interface::RspDma {
                      dir: rsp_interface::DmaDir::None,
                      length: 0,
-@@ -571,6 +612,7 @@ impl Device {
+@@ -572,6 +613,7 @@ impl Device {
                  boot: true,
                  enabled: false,
              },
@@ -3858,6 +3858,18 @@ index ced2472..8217580 100644
          })
      }
  }
+diff --git a/src/device/ai.rs b/src/device/ai.rs
+index 896b8c3..769131e 100644
+--- a/src/device/ai.rs
++++ b/src/device/ai.rs
+@@ -18,6 +18,7 @@ pub struct Ai {
+     pub last_read: u64,
+     pub delayed_carry: bool,
+     pub freq: u64,
++    #[serde(skip)] // PSGopher: not in a save state (loading one clears it): the states made before Gopher64 had it load
+     pub idle_start: Option<u64>,
+ }
+ 
 diff --git a/src/device/cache.rs b/src/device/cache.rs
 index f2ae41e..2888ec4 100644
 --- a/src/device/cache.rs
@@ -16723,7 +16735,7 @@ index 8bc8d34..ec49062 100644
          for i in 0..8 {
              device.memory.icache[line_index].instruction[i] =
 diff --git a/src/ui.rs b/src/ui.rs
-index 0209b35..c859950 100644
+index 94d82a4..d1aea5a 100644
 --- a/src/ui.rs
 +++ b/src/ui.rs
 @@ -26,7 +26,12 @@ pub const APP_ID: &str = "io.github.gopher64.gopher64";
@@ -16740,7 +16752,7 @@ index 0209b35..c859950 100644
              .install_default()
              .expect("Failed to install default rustls crypto provider");
      }
-@@ -220,7 +225,11 @@ pub fn get_dirs() -> Dirs {
+@@ -222,7 +227,11 @@ pub fn get_dirs() -> Dirs {
      #[cfg(target_os = "android")]
      return android::get_dirs();
  
@@ -16754,7 +16766,7 @@ index 0209b35..c859950 100644
          let exe_path = std::env::current_exe().unwrap();
          let portable_dir = exe_path.parent();
 diff --git a/src/ui/audio.rs b/src/ui/audio.rs
-index 6e73c6d..ac29a2a 100644
+index 7a8c672..61eb561 100644
 --- a/src/ui/audio.rs
 +++ b/src/ui/audio.rs
 @@ -6,6 +6,23 @@ const BYTES_PER_FRAME: usize = 4; // Stereo, signed 16-bit samples.
@@ -16790,7 +16802,7 @@ index 6e73c6d..ac29a2a 100644
      let step = seconds * 0.0005;
      (current + (target - current).clamp(-step, step)).clamp(0.995, 1.005)
  }
-@@ -48,6 +65,11 @@ fn reset_stream(audio: &mut ui::Audio) {
+@@ -51,6 +68,11 @@ fn reset_stream(audio: &mut ui::Audio) {
  }
  
  pub fn init_game_audio(device: &mut device::Device) {
@@ -16802,16 +16814,25 @@ index 6e73c6d..ac29a2a 100644
      device.ui.audio.frequency_ratio = 1.0;
      let game_audio_spec = sdl3_sys::audio::SDL_AudioSpec {
          format: sdl3_sys::audio::SDL_AUDIO_S16LE,
-@@ -142,6 +164,8 @@ pub fn play_audio(device: &mut device::Device, dram_addr: usize, length: u64) {
-         i += 2;
+@@ -152,7 +174,7 @@ pub fn play_idle_audio(device: &mut device::Device, idle_samples: u64) {
+     // Only gaps up to the playback target are worth representing. Longer gaps
+     // either starve the stream (already handled in queue_audio) or would add
+     // mostly-silent decay audio and backlog latency.
+-    if idle_samples as f64 > frame_time * device.ai.freq as f64 * TARGET_FRAMES {
++    if idle_samples as f64 > frame_time * device.ai.freq as f64 * target_frames() {
+         return;
      }
+     let audio = &mut device.ui.audio;
+@@ -193,6 +215,8 @@ pub fn play_audio(device: &mut device::Device, dram_addr: usize, length: u64) {
+     let last_left = primary_buffer[primary_buffer.len() - 2];
+     let last_right = primary_buffer[primary_buffer.len() - 1];
  
 +    #[cfg(psgopher)]
 +    let _where = crate::psgopher::where_in(crate::psgopher::place::AUDIO);
      queue_audio(
          audio,
          device.ai.freq,
-@@ -159,7 +183,7 @@ fn queue_audio(audio: &mut ui::Audio, frequency: u64, frame_time: f64, speed_lim
+@@ -219,7 +243,7 @@ fn queue_audio(
  
      let incoming = std::mem::size_of_val(audio.primary_buffer.as_slice());
      let target_bytes =
@@ -16820,16 +16841,16 @@ index 6e73c6d..ac29a2a 100644
      // The incoming block contributes to the recovery reserve. Only pad its
      // shortfall, so a full block can restart playback without added silence.
      let padding = target_bytes.saturating_sub(incoming);
-@@ -182,7 +206,7 @@ fn queue_audio(audio: &mut ui::Audio, frequency: u64, frame_time: f64, speed_lim
+@@ -242,7 +266,7 @@ fn queue_audio(
              let starved = available == 0;
              // Test the existing backlog: a large arriving DMA block alone is
              // not evidence that playback has fallen behind.
 -            let overrun = queued_frames > MAX_FRAMES;
 +            let overrun = queued_frames > max_frames();
-             if overrun {
-                 // Prefer current game audio over playing an increasingly stale
-                 // backlog (particularly after fast-forward or a host stall).
-@@ -204,7 +228,7 @@ fn queue_audio(audio: &mut ui::Audio, frequency: u64, frame_time: f64, speed_lim
+             // Only insert an idle gap if the stream hasn't already starved or
+             // overrun; otherwise the host has already played silence during
+             // the idle period and adding the gap now would only add latency.
+@@ -272,7 +296,7 @@ fn queue_audio(
                  frequency_ratio(
                      audio.frequency_ratio,
                      if overrun {

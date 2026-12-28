@@ -4,14 +4,25 @@ Every change, the newest version first. Games are named by cartridge ID only.
 
 ## Unreleased
 
-- Changed: every source moved to its newest revision (2026-12-24): Gopher64 `fb7355a56150`, with its fixes to
+## v0.0.4 (2026-12-28)
+
+- Fixed: a fault in the graphics driver's waits for the GPU (found in Cemu-PS5, also fixed in OGBox): with one
+  thread submitting while another looked how far the GPU was, "finished" could jump far ahead and stay there;
+  no wait waited after that, and memory the GPU still read was given away (flicker, broken geometry, a crash).
+- Added: firmware 14.20 to 14.42. The two helpers (the console's file system and USB drives; fast writes) ended
+  at once on a firmware newer than 14.10. Not run on such a console yet. The boot log says where the title was loaded: at random from
+  firmware 14 on.
+- Changed: a long wait for the GPU ends sooner after the GPU is done (it slept a millisecond at a time), and
+  work is handed to the GPU by a thread of the driver's own, so the emulation thread is not held for it.
+- Changed: every source moved to its newest revision (2026-12-28): Gopher64 `b8f9a70ad218`, with a short gap
+  between two pieces of a game's sound fading out instead of clicking, its fixes to
   the RSP (vector stores at DMEM's end wrap; an RSP halted during a DMA stays halted; a loop that polls
   memory no longer hangs), to the tracking of what the GPU writes, and its refusal of a save state made
   with the other memory size (the Expansion Pak on or off); libsmb2, libnfs (connections that time out,
   long folders, guest shares, NFSv4), Dear ImGui, Rust nightly 1.103.
-- Changed: the graphics driver has Crux2 v1.0.25's two new patches: a destroyed buffer's memory is freed
+- Changed: the graphics driver has the new patches of Crux2 v1.0.25 to v1.0.29: a destroyed buffer's memory is freed
   before a new one is taken, and waited for when there is none left; memory from the top of the pool on
-  request (not used here).
+  request, and choices made while a game runs (neither used here).
 - Fixed: the RSP Recompiler never left a loop in which the RSP waits for a value the CPU writes to DMEM (the
   game stopped): the task goes on in Gopher64's interpreter after 6,144 rounds. Its SLV, SHV, SFV, SWV and
   STV wrote past DMEM's end into the RSP's program memory: they wrap, as Gopher64's do.
@@ -19,7 +30,6 @@ Every change, the newest version first. Games are named by cartridge ID only.
   region, the game's colour at the top and on its badge, its name down the spine), a card before each
   letter in A-Z order, the chosen spine pulled out; a filter leaves only its games on the shelves, and
   up and down go to the nearest spine on the next shelf.
-
 - Fixed: a game in a `.zip` or `.7z` had no cheats (its page said the header could not be read), and no
   game ID, save memory or lockout chip on its page: the game list now reads the ROM's header from inside
   the archive, only the part it needs (a `.zip`'s directory and the entry's start, a `.7z`'s headers and

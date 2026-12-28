@@ -115,7 +115,7 @@ const char* StatusText(unsigned status)
     case 6: return "the credentials could not be prepared";
     case 7: return "the helper could not apply the change";
     case 8: return "the helper could not undo a failed change";
-    case 9: return "no payload loader answered on port 9021 (elfldr is not running)";
+    case 9: return "no answer on port 9021: no payload loader (elfldr) is running, or the helper does not know this firmware (it knows 1.00 to 14.42)";
     case 10: return "the helper's answer was not understood";
     case 11: return "ok, the old way (the helper's own root was not the console's): the console's whole file system is visible, but "
                     "each exit releases two references on the root it never took, and enough of them bring the "

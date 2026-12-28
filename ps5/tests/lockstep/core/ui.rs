@@ -759,6 +759,7 @@ pub mod audio {
     pub fn close(_ui: &mut ui::Ui) {}
     pub fn lower_audio_volume(_ui: &mut ui::Ui) {}
     pub fn raise_audio_volume(_ui: &mut ui::Ui) {}
+    pub fn play_idle_audio(_device: &mut device::Device, _idle_samples: u64) {}
     pub fn play_audio(_device: &mut device::Device, _dram_addr: usize, _length: u64) {}
 }
 

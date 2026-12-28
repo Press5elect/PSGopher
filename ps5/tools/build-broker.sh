@@ -23,7 +23,7 @@ sources=("$ps5/broker/payload/main.cpp" "$ps5/broker/server.cpp")
 mkdir -p "$(dirname "$out")"
 stale=0
 [[ -f $out ]] || stale=1
-for f in "${sources[@]}" "$ps5"/broker/*.hpp; do
+for f in "${sources[@]}" "$ps5"/broker/*.hpp "$sdk/target/lib/crt1.o"; do
     [[ $f -nt $out ]] && stale=1
 done
 if ((stale)); then

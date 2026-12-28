@@ -1,0 +1,152 @@
+From: Press5elect
+Subject: [PATCH] crt: upstream to ca939c8, for the two helpers (firmware 14.00 to 14.42)
+
+The start-up code of a payload ends it before main() on a firmware it does not know, and the title waits
+for an answer. From upstream (ps5-payload-dev/sdk, GPL-3.0-or-later, Copyright (C) John Törnblom and its
+contributors), what came after this fork's merge:
+  6dfb63e, d981b98, dfcd88c   the kernel's addresses on 14.23, 14.40 and 14.42
+  1af8c2c, d7782fc            kernel_proc_copyin and _copyout: no write past the end of the buffer
+  c733146                     no freed entry is read when the libraries are closed
+  4122b71                     functions for the security flags (not used here)
+The SDK this fork installs has the start-up code of the release v0.45 ready made, which stops at 14.10:
+ps5/tools/setup-sdk.sh makes crt1.o from this source and puts it in its place.
+(Over PS5_PayloadSDK 88d6e41 and 0003.)
+---
+diff -ru a/crt/kernel.c b/crt/kernel.c
+--- a/crt/kernel.c
++++ b/crt/kernel.c
+@@ -568,6 +568,9 @@
+   case 0x14100000:
+   case 0x14200000:
+   case 0x14220000:
++  case 0x14230000:
++  case 0x14400000:
++  case 0x14420000:
+     KERNEL_ADDRESS_TEXT_BASE        = KERNEL_ADDRESS_DATA_BASE - 0x0CE0000;
+     KERNEL_ADDRESS_ALLPROC          = KERNEL_ADDRESS_DATA_BASE + 0x28D9EA0;
+     KERNEL_ADDRESS_SECURITY_FLAGS   = KERNEL_ADDRESS_DATA_BASE + 0x0DA4064;
+@@ -773,6 +776,54 @@
+   }
+ }
+ 
++
++int
++kernel_get_secflags(unsigned int* secflags) {
++  return kernel_copyout(KERNEL_ADDRESS_SECURITY_FLAGS, secflags, 4);
++}
++
++
++int
++kernel_set_secflags(unsigned int secflags) {
++  if(kernel_get_fw_version() < 0x7000000) {
++    return kernel_copyin(&secflags, KERNEL_ADDRESS_SECURITY_FLAGS, 4);
++  } else {
++    return kernel_iommu_copyin(&secflags, KERNEL_ADDRESS_SECURITY_FLAGS, 4);
++  }
++}
++
++
++int
++kernel_get_targetid(unsigned char* targetid) {
++  return kernel_copyout(KERNEL_ADDRESS_TARGETID, targetid, 1);
++}
++
++
++int
++kernel_set_targetid(unsigned char targetid) {
++  if(kernel_get_fw_version() < 0x7000000) {
++    return kernel_copyin(&targetid, KERNEL_ADDRESS_TARGETID, 1);
++  } else {
++    return kernel_iommu_copyin(&targetid, KERNEL_ADDRESS_TARGETID, 1);
++  }
++}
++
++
++int
++kernel_get_utokflags(unsigned char* utokflags) {
++  return kernel_copyout(KERNEL_ADDRESS_UTOKEN_FLAGS, utokflags, 1);
++}
++
++
++int
++kernel_set_utokflags(unsigned char utokflags) {
++  if(kernel_get_fw_version() < 0x7000000) {
++    return kernel_copyin(&utokflags, KERNEL_ADDRESS_UTOKEN_FLAGS, 1);
++  } else {
++    return kernel_iommu_copyin(&utokflags, KERNEL_ADDRESS_UTOKEN_FLAGS, 1);
++  }
++}
++
+ 
+ unsigned long
+ kernel_get_root_vnode(void) {
+diff -ru a/crt/kernel_procio.c b/crt/kernel_procio.c
+--- a/crt/kernel_procio.c
++++ b/crt/kernel_procio.c
+@@ -104,8 +104,8 @@
+       return -1;
+     }
+ 
+-    if(plen > len) {
+-      plen = len;
++    if(plen > len - i) {
++      plen = len - i;
+     }
+ 
+     if(kernel_copyin(((unsigned char*)buf) + i,
+@@ -134,8 +134,8 @@
+       return -1;
+     }
+ 
+-    if(plen > len) {
+-      plen = len;
++    if(plen > len - i) {
++      plen = len - i;
+     }
+ 
+     if(kernel_copyout(KERNEL_ADDRESS_DMAP_BASE + paddr,
+diff -ru a/crt/rtld.c b/crt/rtld.c
+--- a/crt/rtld.c
++++ b/crt/rtld.c
+@@ -356,9 +356,13 @@
+ 
+     if(it->prev) {
+       it->prev->next = it->next;
++    } else {
++      ctx->children.head = it->next;
+     }
+     if(it->next) {
+       it->next->prev = it->prev;
++    } else {
++      ctx->children.tail = it->prev;
+     }
+ 
+     free(it);
+@@ -490,7 +494,8 @@
+     return 0;
+   }
+ 
+-  for(rtld_lib_seq_t* it=ctx->children.tail; it; it=it->prev) {
++  for(rtld_lib_seq_t* it=ctx->children.tail, *prev; it; it=prev) {
++    prev = it->prev;
+     if((err=__rtld_lib_close(it->lib))) {
+       return err;
+     }
+--- a/include/ps5/kernel.h
++++ b/include/ps5/kernel.h
+@@ -116,6 +116,15 @@
+ int32_t kernel_get_qaflags(uint8_t qaflags[16]);
+ int32_t kernel_set_qaflags(uint8_t const qaflags[16]);
+ 
++int32_t kernel_get_targetid(uint8_t* target_id);
++int32_t kernel_set_targetid(uint8_t target_id);
++
++int32_t kernel_get_utokflags(uint8_t* utokflags);
++int32_t kernel_set_utokflags(uint8_t utokflags);
++
++int32_t kernel_get_secflags(uint32_t* secflags);
++int32_t kernel_set_secflags(uint32_t secflags);
++
+ intptr_t kernel_get_root_vnode(void);
+ 
+ intptr_t kernel_get_proc_rootdir(pid_t pid);

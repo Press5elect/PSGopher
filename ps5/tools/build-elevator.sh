@@ -22,7 +22,8 @@ out=${1:-$root/build/sandbox-elevator.elf}
 export PS5_CLANG=${PS5_CLANG:-$(command -v clang || true)}
 
 mkdir -p "$(dirname "$out")"
-if [[ ! -f $out || $ps5/elevation/payload/main.cpp -nt $out || $ps5/elevation/protocol.hpp -nt $out ]]; then
+if [[ ! -f $out || $ps5/elevation/payload/main.cpp -nt $out || $ps5/elevation/protocol.hpp -nt $out ||
+      $sdk/target/lib/crt1.o -nt $out ]]; then
     "$sdk/bin/prospero-clang++" -std=c++20 -O2 -g -Wall -Wextra -Werror -Wl,--build-id=none \
         -o "$out" "$ps5/elevation/payload/main.cpp"
 fi

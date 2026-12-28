@@ -125,9 +125,9 @@ PS5_PayloadSDK takes them. zstd is built with `ZSTD_TRACE=0` (its weak hooks wou
 **D13. Crux2's RADV.** PSGopher links the RADV Crux2 builds and plays on: PS5 Mesa at PS5_Vulkan's
 pin with Crux2's driver series (`ps5/patches/mesa-27` in Crux2: Mesa main 27.0-devel merged in,
 the GFX10.1 hardware workarounds, the shader-cache and timed-wait fixes, the VideoOut changes),
-built by Crux2's own `ps5/tools/build-radv-crux2.sh` into PS5_Vulkan's `.deps/native/radv-crux2`.
-The patches live in Crux2 only. `link-title.sh` refuses to link without that archive, and
-`check-sources.sh` stops the build when the archive's patch list differs from Crux2's current one.
+and PSGopher's own patches after them (`ps5/patches/mesa`), built by `ps5/tools/build-radv.sh` through Crux2's `build-radv-crux2.sh` into PS5_Vulkan's `.deps/native/radv-crux2`.
+PSGopher's own are three fixes from Cemu-PS5 to how the driver submits and waits. `link-title.sh` refuses to link without that archive, and
+`check-sources.sh` stops the build when the archive's patch list differs from the two sets' current ones.
 The series' opt-in features (variable refresh, HDR10, streamed zeroing) stay off: PSGopher sets
 none of their switches.
 

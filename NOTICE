@@ -41,6 +41,11 @@ term of GPL-3.0 section 7(b) that the author attribution be preserved:
                             the files whose header carries "keep the attribution "Crux2 by
                             Press5elect"".
 
+  "Cemu-PS5 by Press5elect" the driver's patches in ps5/patches/mesa (Cemu-PS5's by way of OGBox), the
+                            helpers' firmware 14 patch (ps5/patches/payload-sdk; its content from
+                            ps5-payload-dev/sdk, John Törnblom and its contributors, GPL-3.0-or-later),
+                            ps5/tests/driver and ps5/tests/elevation/helper_firmware_test.c.
+
 These attributions are kept in those files' copyright notices, in this NOTICE file (which goes
 with every copy of the source and is in the title folder as NOTICE.txt), and in the game list's
 Settings > About.

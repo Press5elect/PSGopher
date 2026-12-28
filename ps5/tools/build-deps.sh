@@ -25,8 +25,8 @@ sys="$deps/ports"
 bld="$deps/build"
 mkdir -p "$src" "$sys/include" "$sys/lib" "$bld"
 
-libsmb2_revision=994bc153788935882a3079ca2dfc355312d37aba   # master, 2026-12-22
-libnfs_revision=b66a9253162914893ec83d61fb39f30f01a82fb5    # master, 2026-12-22
+libsmb2_revision=0419cccec95ecaaf54e43e1840d3b00c562151dc   # master, 2026-12-28
+libnfs_revision=f81044ae3ea54535f9efd703a70941c6c18d6ded    # master, 2026-12-28
 imgui_revision=34e18a4b854a19f7fe8bb4e1185d3e332ab0950f     # master, 2026-12-23
 bricolage_revision=84745e5b96261ae5f8c6c856e262fe78d1d6efdd # HEAD, 2026-11-25
 jetbrains_mono_revision=19371302b95d218af43299bce79ddbddd0bc364d # HEAD, 2026-11-25

@@ -15,7 +15,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 upstream=https://github.com/gopher64/gopher64.git
 # master of 2026-12-24 (pull request 1494: update rust)
-revision=fb7355a5615089ef763c2b1f89e7755f7a3723e3
+revision=b8f9a70ad2183b376195e77ada582f18cca1844c
 patch="$root/ps5/patches/gopher64/ps5.patch"
 vendor="$root/vendor/gopher64"
 # parallel-rdp is a submodule of Gopher64's (its own repository, at the commit Gopher64's pin

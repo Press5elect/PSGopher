@@ -150,7 +150,7 @@ bool Client::Receive(Reply& reply, std::vector<uint8_t>* body, int wait_ms)
 		return Fail("no request is waiting for its reply");
 	}
 	if (!::broker::recv_exact(m_fd, &reply, sizeof(reply), wait_ms))
-		return Fail("no reply from the broker");
+		return Fail("no reply from the broker (it knows firmware 1.00 to 14.42)");
 	const auto expected = m_pending.front();
 	m_pending.pop_front();
 	if (reply.magic != ::broker::kMagic || reply.version != ::broker::kVersion || reply.seq != expected.first ||

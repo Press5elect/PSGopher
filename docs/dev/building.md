@@ -51,10 +51,11 @@ git clone https://github.com/Press5elect/Crux2.git ../Crux2
 ```
 
 ```bash
-MESON=$PWD/ps5/tools/meson-radv.sh ../Crux2/ps5/tools/build-radv-crux2.sh
+ps5/tools/build-radv.sh
 ```
 
-(`meson-radv.sh` passes PS5_Vulkan's `-Damd-use-llvm=false` under the option's name in Crux2's Mesa 27.)
+(It adds PSGopher's own patches, `ps5/patches/mesa`, after Crux2's and runs Crux2's `build-radv-crux2.sh`;
+`meson-radv.sh` passes PS5_Vulkan's `-Damd-use-llvm=false` under the option's name in Crux2's Mesa 27.)
 
 It applies Crux2's patches to PS5_Vulkan's Mesa pin on a local `crux2-radv` branch of PS5_Mesa
 (nothing is pushed) and leaves the archive in `../PS5_Vulkan/.deps/native/radv-crux2`, the one
@@ -69,7 +70,7 @@ ps5/tools/build.sh
 | Step | Script | Output |
 | --- | --- | --- |
 | sources current? | `ps5/tools/check-sources.sh` | stops if a pin is behind (`PSGOPHER_ALLOW_STALE=1` builds anyway) |
-| the SDK at its pin | `ps5/tools/setup-sdk.sh` | `.deps/native/ps5-payload-sdk` |
+| the SDK at its pin, with the helpers' start-up code made from its source and `ps5/patches/payload-sdk` (firmware 14.00 to 14.42) | `ps5/tools/setup-sdk.sh` | `.deps/native/ps5-payload-sdk` |
 | Gopher64 at its pin + patch | `ps5/tools/fetch-gopher64.sh` | `vendor/gopher64` |
 | ParaLLEl-RSP (with GNU Lightning) at its pin + patch: the RSP's Recompiler mode | `ps5/tools/fetch-parallel-rsp.sh` (`--export`, `--check`); `build-core.sh` passes it as `PSGOPHER_PARALLEL_RSP` | `vendor/parallel-rsp` |
 | the core | `ps5/tools/build-core.sh` | `build/core/x86_64-sie-ps5/psgopher/libgopher64.a` (the `psgopher` profile: release with fat LTO and one codegen unit) |

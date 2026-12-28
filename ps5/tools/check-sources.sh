@@ -35,13 +35,13 @@ provenance="$vulkan/.deps/native/radv-crux2/PROVENANCE.txt"
 built=$(sed -n 's/^Crux2: PS5 Mesa \([0-9a-f]*\).*/\1/p' "$provenance" 2>/dev/null)
 check "RADV (Crux2's, Mesa pin)" "$built" "$mesa_pin"
 have=$(sed -n 's/^  \([0-9][0-9][0-9][0-9]-.*\.patch\)$/\1/p' "$provenance" 2>/dev/null | sort | tr '\n' ' ')
-want=$(ls "$crux2/ps5/patches/mesa-27/" 2>/dev/null | grep '\.patch$' | sort | tr '\n' ' ')
+want=$({ ls "$crux2/ps5/patches/mesa-27/" 2>/dev/null && ls "$root/ps5/patches/mesa/"; } | grep '\.patch$' | sort | tr '\n' ' ')
 if [[ -z $want ]]; then
     printf '  ?       %-22s no Crux2 checkout at %s\n' "RADV (Crux2's patches)" "$crux2"
 elif [[ $have == "$want" ]]; then
-    printf '  ok      %-22s %s patches, Crux2 %s\n' "RADV (Crux2's patches)" "$(wc -w <<< "$want")" "$(git -C "$crux2" rev-parse --short=12 HEAD)"
+    printf '  ok      %-22s %s patches, Crux2 %s\n' "RADV (Crux2's patches)" "$(wc -w <<< "$want")" "$(git -C "$crux2" rev-parse --short=12 HEAD) and ps5/patches/mesa"
 else
-    printf '  behind  %-22s the archive was not built with Crux2'"'"'s current patches: run %s\n' "RADV (Crux2's patches)" "$crux2/ps5/tools/build-radv-crux2.sh"
+    printf '  behind  %-22s the archive was not built with the current patches: run ps5/tools/build-radv.sh\n' "RADV (Crux2's patches)"
     behind=1
 fi
 stb=$(sed -n 's/.*nothings\/stb at \([0-9a-f]*\).*/\1/p' "$root/ps5/third_party/stb/README.txt")

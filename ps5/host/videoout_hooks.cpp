@@ -61,6 +61,24 @@ std::string module_name(int32_t handle)
    return name;
 }
 
+// where a module's first segment lies (the module list's entry: after the name), 0 when it is not told
+uint64_t module_address(const char *wanted)
+{
+   for (const int32_t handle : module_list()) {
+      if (!name_matches(module_name(handle).c_str(), wanted))
+         continue;
+      alignas(8) uint8_t info[MODULE_INFO_SIZE] = {};
+      const uint64_t size = sizeof(info);
+      std::memcpy(info, &size, sizeof(size));
+      if (sceKernelGetModuleInfo(handle, info) != 0)
+         return 0;
+      uint64_t address = 0;
+      std::memcpy(&address, info + MODULE_NAME_OFFSET + MODULE_NAME_MAX, sizeof(address));
+      return address;
+   }
+   return 0;
+}
+
 void *find_in(int32_t module, const char *function, const char *nid)
 {
    if (module < 0)
@@ -138,4 +156,13 @@ extern "C" int ps5_title_videoout_output_status(int32_t handle, void *status)
       return found;
    }();
    return get ? get(handle, status) : -1;
+}
+
+/* The boot log's "loaded at:" (main.cpp): the same at every start up to firmware 13; at random from
+ * 14.00 on, unless the homebrew enabler prevents it (found by OGBox; Cemu-PS5 logs it so too). */
+extern "C" char __dso_handle[] __attribute__((weak, visibility("hidden")));
+extern "C" void psgopher_log_placement(void)
+{
+   say("loaded at: the program 0x%llx, libc.prx 0x%llx", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(&__dso_handle[0])),
+       static_cast<unsigned long long>(module_address("libc")));
 }
